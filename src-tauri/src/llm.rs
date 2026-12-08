@@ -1,5 +1,6 @@
 use crate::models::{
-    MatchSnapshot, MinimapChampionSpot, StratCall, TrackedEvent, VisionInsight,
+    MatchSnapshot, MatchSummary, MinimapChampionSpot, PostMatchInsight, StratCall, TrackedEvent,
+    VisionInsight,
 };
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -659,6 +660,302 @@ pub fn extract_json_object(raw: &str) -> Option<String> {
     None
 }
 
+pub fn build_post_match_dossier_prompt(summary: &MatchSummary, vision_notes: &[String]) -> String {
+    let my_items_str = if summary.my_items.is_empty() {
+        "None".to_string()
+    } else {
+        summary
+            .my_items
+            .iter()
+            .map(|i| i.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    let fmt_roster = |players: &[crate::models::PlayerSnapshot]| -> String {
+        if players.is_empty() {
+            return "None".to_string();
+        }
+        players
+            .iter()
+            .map(|p| {
+                let items = p
+                    .items
+                    .iter()
+                    .map(|i| i.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "- {} | {} Lv{} | KDA {}/{}/{} | {} CS | Items: [{}]",
+                    p.display_label,
+                    if p.position.is_empty() { "FLEX" } else { &p.position },
+                    p.level,
+                    p.kills,
+                    p.deaths,
+                    p.assists,
+                    p.cs,
+                    items
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let timeline_str = if summary.timeline.is_empty() {
+        "No minute checkpoints recorded.".to_string()
+    } else {
+        summary
+            .timeline
+            .iter()
+            .map(|t| {
+                format!(
+                    "- [{}] Lv{} KDA:{} CS:{} Gold:{}g HP:{}% Items:[{}]",
+                    t.game_time,
+                    t.level,
+                    t.kda,
+                    t.cs,
+                    t.gold,
+                    t.hp_pct,
+                    t.items.join(", ")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let objectives_str = if summary.objectives.is_empty() {
+        "None recorded.".to_string()
+    } else {
+        summary
+            .objectives
+            .iter()
+            .map(|o| format!("- [{}] {}: {}", o.game_time, o.event_name, o.detail))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let events_str = if summary.events.is_empty() {
+        "None recorded.".to_string()
+    } else {
+        summary
+            .events
+            .iter()
+            .rev()
+            .take(80)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|e| format!("- [{}][{}][{}] {}", e.game_time, e.severity, e.kind, e.summary))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let goals_str = if summary.goals.is_empty() {
+        "No tactical goals recorded.".to_string()
+    } else {
+        summary
+            .goals
+            .iter()
+            .map(|g| {
+                let reason = g.status_reason.as_deref().unwrap_or("-");
+                let bh = g.build_hint.as_deref().unwrap_or("-");
+                format!(
+                    "- [{} | {} | ★{} | {}] {} (BuildHint: {} | Result: {})",
+                    g.short_id, g.game_time, g.importance, g.status, g.chat, bh, reason
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let vision_str = if vision_notes.is_empty() {
+        "None recorded.".to_string()
+    } else {
+        vision_notes
+            .iter()
+            .rev()
+            .take(25)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    format!(
+        "You are an expert League of Legends Challenger Analyst reviewing {} ({})'s completed match.\n\
+REQUIREMENTS:\n\
+1. Write ALL analysis in crisp, insightful VIETNAMESE.\n\
+2. Always refer to players as `Champ (InGameName)` and ALWAYS keep LoL item names in ENGLISH.\n\
+3. Reference real timestamps, KDA/CS/Gold milestones, team comps, objectives, and tactical goals from the dossier below.\n\
+4. Reply STRICTLY as ONE raw JSON object (no markdown fences) with this exact schema:\n\
+{{\n\
+  \"grade\": \"S|A+|A|B+|B|C|D\",\n\
+  \"headline\": \"1 câu tổng kết sắc sảo về trận đấu\",\n\
+  \"phases\": [\n\
+    {{\"phase\": \"Đầu trận (0-14p)\", \"rating\": \"Tốt|Ổn|Cần cải thiện\", \"summary\": \"...\"}},\n\
+    {{\"phase\": \"Giữa trận (14-25p)\", \"rating\": \"Tốt|Ổn|Cần cải thiện\", \"summary\": \"...\"}},\n\
+    {{\"phase\": \"Cuối trận (25p+)\", \"rating\": \"Tốt|Ổn|Cần cải thiện\", \"summary\": \"...\"}}\n\
+  ],\n\
+  \"strengths\": [\"3 điểm làm tốt cụ thể có dẫn chứng\"],\n\
+  \"mistakes\": [\"3 sai lầm / bước ngoặt cần sửa kèm mốc thời gian\"],\n\
+  \"goalExecution\": \"Đánh giá việc thực hiện mục tiêu coach ({} làm được / {} không đạt / {} chưa xong)\",\n\
+  \"itemizationReview\": \"Đánh giá cách lên đồ cuối trận [{}] so với đội hình địch\",\n\
+  \"nextGamePlan\": [\"2-3 hành động cụ thể ưu tiên cho trận sau\"]\n\
+}}\n\n\
+=== MATCH HEADER ===\n\
+Player: {} ({}) | Mode: {} | Duration: {}\n\
+Final Stats: KDA {} | {} CS ({:.1}/min) | Kill Participation {}% | Unspent Gold {}g\n\
+Final Items: [{}]\n\n\
+=== ALLIES ===\n{}\n\n\
+=== ENEMIES ===\n{}\n\n\
+=== MINUTE TIMELINE ===\n{}\n\n\
+=== MAJOR OBJECTIVES ===\n{}\n\n\
+=== TRACKED EVENTS CHRONOLOGY ===\n{}\n\n\
+=== TACTICAL GOALS EXECUTION ({} completed, {} failed, {} pending) ===\n{}\n\n\
+=== VISION / MINIMAP / TAB LOG ===\n{}\n\n\
+Respond with ONE JSON object now.",
+        summary.champion,
+        summary.in_game_name,
+        summary.goals_completed,
+        summary.goals_failed,
+        summary.goals_pending,
+        my_items_str,
+        summary.champion,
+        summary.in_game_name,
+        summary.game_mode,
+        summary.duration,
+        summary.kda,
+        summary.cs,
+        summary.cs_per_min,
+        summary.kill_participation_pct,
+        summary.final_gold,
+        my_items_str,
+        fmt_roster(&summary.allies),
+        fmt_roster(&summary.enemies),
+        timeline_str,
+        objectives_str,
+        events_str,
+        summary.goals_completed,
+        summary.goals_failed,
+        summary.goals_pending,
+        goals_str,
+        vision_str
+    )
+}
+
+pub fn format_insight_markdown(ins: &PostMatchInsight) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!("[{}] {}", ins.grade, ins.headline));
+    if !ins.phases.is_empty() {
+        lines.push("\nPhân tích theo giai đoạn:".to_string());
+        for p in &ins.phases {
+            lines.push(format!("- {} [{}]: {}", p.phase, p.rating, p.summary));
+        }
+    }
+    if !ins.strengths.is_empty() {
+        lines.push("\nĐiểm làm tốt:".to_string());
+        for s in &ins.strengths {
+            lines.push(format!("+ {s}"));
+        }
+    }
+    if !ins.mistakes.is_empty() {
+        lines.push("\nSai lầm & Bước ngoặt:".to_string());
+        for m in &ins.mistakes {
+            lines.push(format!("- {m}"));
+        }
+    }
+    if !ins.goal_execution.is_empty() {
+        lines.push(format!("\nThực hiện mục tiêu: {}", ins.goal_execution));
+    }
+    if !ins.itemization_review.is_empty() {
+        lines.push(format!("\nĐánh giá lên đồ: {}", ins.itemization_review));
+    }
+    if !ins.next_game_plan.is_empty() {
+        lines.push("\nKế hoạch trận sau:".to_string());
+        for (idx, step) in ins.next_game_plan.iter().enumerate() {
+            lines.push(format!("{}. {step}", idx + 1));
+        }
+    }
+    lines.join("\n")
+}
+
+pub fn parse_post_match_insight(raw: &str) -> (Option<PostMatchInsight>, String) {
+    if let Some(json_str) = extract_json_object(raw) {
+        if let Ok(mut ins) = serde_json::from_str::<PostMatchInsight>(&json_str) {
+            if ins.grade.trim().is_empty() {
+                ins.grade = "B".to_string();
+            }
+            let md = format_insight_markdown(&ins);
+            return (Some(ins), md);
+        }
+    }
+    let clean = raw.trim().to_string();
+    (None, clean)
+}
+
+pub async fn generate_post_match_insight(
+    model: &str,
+    summary: &MatchSummary,
+    vision_notes: &[String],
+) -> Result<(Option<PostMatchInsight>, String, u64), String> {
+    let started = Instant::now();
+    let prompt = build_post_match_dossier_prompt(summary, vision_notes);
+
+    let mut cmd = Command::new("agy");
+    cmd.arg("-p")
+        .arg(&prompt)
+        .arg("--model")
+        .arg(model)
+        .arg("--effort")
+        .arg("medium")
+        .arg("--output-format")
+        .arg("json")
+        .arg("--disable-slash-commands")
+        .arg("--dangerously-skip-permissions")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = tokio::time::timeout(Duration::from_secs(90), cmd.output())
+        .await
+        .map_err(|_| "Post-match insight agy call timed out (90s)".to_string())?
+        .map_err(|e| format!("Failed to run post-match insight agy: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Post-match insight agy exited {}: {}",
+            output.status, stderr
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: Value = serde_json::from_str(stdout.trim())
+        .map_err(|e| format!("Parse post-match agy JSON failed: {e}"))?;
+
+    if envelope.get("status").and_then(|s| s.as_str()) != Some("SUCCESS") {
+        let err = envelope
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("post-match insight failed");
+        return Err(err.to_string());
+    }
+
+    let raw_resp = envelope
+        .get("response")
+        .and_then(|r| r.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let (insight, md) = parse_post_match_insight(&raw_resp);
+    Ok((insight, md, started.elapsed().as_millis() as u64))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -704,5 +1001,30 @@ mod tests {
         assert_eq!(parsed.champions[0].team, "enemy");
         assert_eq!(parsed.champions[0].status, "ganking");
         assert_eq!(parsed.champions[1].position, "Unknown");
+    }
+
+    #[test]
+    fn test_parse_post_match_insight_json() {
+        let raw = r#"```json
+{
+  "grade": "A+",
+  "headline": "Garen (NamPE15) snowball mạnh đường trên và kiểm soát mục tiêu tốt.",
+  "phases": [
+    {"phase": "Đầu trận (0-14p)", "rating": "Tốt", "summary": "Farm 7.8 CS/phút và lấy 2 giáp trụ sớm."}
+  ],
+  "strengths": ["Tận dụng tốt lợi thế cấp 6 ăn mạng Rumble (hdhdhdhd)"],
+  "mistakes": ["Phút 18:10 đẩy cao thiếu tầm nhìn khi 3 địch biến mất"],
+  "goal_execution": "Hoàn thành 4/5 mục tiêu quan trọng.",
+  "itemization_review": "Lên Stridebreaker và Force of Nature rất chuẩn trước đội hình nhiều AP.",
+  "next_game_plan": ["Cắm mắt sâu trước khi đẩy lẻ phút 15+"]
+}
+```"#;
+        let (insight_opt, md) = parse_post_match_insight(raw);
+        let insight = insight_opt.expect("parsed post-match insight");
+        assert_eq!(insight.grade, "A+");
+        assert_eq!(insight.phases.len(), 1);
+        assert_eq!(insight.strengths.len(), 1);
+        assert!(md.contains("[A+]"));
+        assert!(md.contains("Stridebreaker"));
     }
 }

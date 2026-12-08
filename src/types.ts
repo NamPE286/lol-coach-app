@@ -2,6 +2,7 @@ export interface AppConfig {
   playerName: string;
   stratModel: string;
   visionModel: string;
+  insightModel: string;
   periodicStratSecs: number;
   minimapIntervalSecs: number;
   tabPromptIntervalSecs: number;
@@ -109,12 +110,60 @@ export interface StratCall {
   conversationId?: string | null;
 }
 
+export interface TimelineCheckpoint {
+  gameTime: string;
+  gameTimeSecs: number;
+  level: number;
+  kda: string;
+  cs: number;
+  gold: number;
+  hpPct: number;
+  items: string[];
+}
+
+export interface PhaseAnalysis {
+  phase: string;
+  rating: string;
+  summary: string;
+}
+
+export interface PostMatchInsight {
+  grade: string;
+  headline: string;
+  phases: PhaseAnalysis[];
+  strengths: string[];
+  mistakes: string[];
+  goalExecution: string;
+  itemizationReview: string;
+  nextGamePlan: string[];
+}
+
 export interface MatchSummary {
   champion: string;
   inGameName: string;
+  gameMode: string;
   kda: string;
   cs: number;
+  csPerMin: number;
+  finalGold: number;
+  killParticipationPct: number;
   duration: string;
+  durationSecs: number;
+  myItems: ItemSnapshot[];
+  allies: PlayerSnapshot[];
+  enemies: PlayerSnapshot[];
+  objectives: ObjectiveSummary[];
+  events: TrackedEvent[];
+  goals: StratCall[];
+  goalsCompleted: number;
+  goalsFailed: number;
+  goalsPending: number;
+  timeline: TimelineCheckpoint[];
+  insightStatus: "generating" | "ready" | "error" | string;
+  insightModel: string;
+  insightLatencyMs?: number | null;
+  insightError?: string | null;
+  aiInsight?: PostMatchInsight | null;
   markdown: string;
   generatedAt: string;
 }

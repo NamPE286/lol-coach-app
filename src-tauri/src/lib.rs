@@ -174,6 +174,21 @@ async fn update_goal_status(
     Ok(())
 }
 
+#[tauri::command]
+async fn regenerate_match_insight(
+    app: AppHandle,
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<(), String> {
+    if state.summary.read().await.is_none() {
+        return Err("No match summary available to analyze".to_string());
+    }
+    let st = state.inner().clone();
+    tokio::spawn(async move {
+        coach::run_post_match_insight_task(app, st).await;
+    });
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let shared = Arc::new(SharedCoachState::new());
@@ -210,6 +225,7 @@ pub fn run() {
             test_tts,
             test_minimap_capture,
             update_goal_status,
+            regenerate_match_insight,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

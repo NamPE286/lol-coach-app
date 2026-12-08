@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Swords, Trophy, Users } from "lucide-react";
+import { Loader2, Swords, Trophy, Users } from "lucide-react";
 import { TopBar } from "./components/TopBar";
 import { HeroStatusCard } from "./components/HeroStatusCard";
 import { StratFeed } from "./components/StratFeed";
 import { TeamPanel } from "./components/TeamPanel";
 import { EventTimeline } from "./components/EventTimeline";
+import { MatchOverview } from "./components/MatchOverview";
 import { SettingsModal } from "./components/SettingsModal";
 import type {
   AppConfig,
@@ -23,6 +24,7 @@ const DEFAULT_CONFIG: AppConfig = {
   playerName: "NamPE15",
   stratModel: "gemini-4-hydrogen-low",
   visionModel: "gemini-4-hydrogen-low",
+  insightModel: "gemini-4-carbon-high",
   periodicStratSecs: 15,
   minimapIntervalSecs: 8,
   tabPromptIntervalSecs: 75,
@@ -166,6 +168,10 @@ export function App() {
     });
   };
 
+  const handleRegenerateInsight = async () => {
+    await invoke("regenerate_match_insight");
+  };
+
   const handleTestMinimap = async () => {
     try {
       const b64 = await invoke<string>("test_minimap_capture");
@@ -262,10 +268,12 @@ export function App() {
               : "bg-[#111827] border-[#25314d] text-slate-400 hover:text-slate-200"
           }`}
         >
-          <Trophy className="w-3.5 h-3.5 text-[#c8aa6e]" /> Tổng kết trận
-          {summary && (
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          )}
+          <Trophy className="w-3.5 h-3.5 text-[#c8aa6e]" /> Overview & Insight
+          {summary?.insightStatus === "generating" ? (
+            <Loader2 className="w-3 h-3 text-cyan-400 animate-spin" />
+          ) : summary?.insightStatus === "ready" ? (
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+          ) : null}
         </button>
       </nav>
 
@@ -309,28 +317,13 @@ export function App() {
       {activeTab === "summary" && (
         <main className="flex-1 min-h-0 p-3 overflow-y-auto">
           {summary ? (
-            <div className="max-w-3xl mx-auto rounded-2xl bg-[#111827] border border-[#c8aa6e]/50 shadow-xl overflow-hidden">
-              <div className="flex items-center justify-between px-5 py-4 bg-[#161f33] border-b border-[#25314d]">
-                <div className="flex items-center gap-3">
-                  <Trophy className="w-5 h-5 text-[#c8aa6e]" />
-                  <div>
-                    <h2 className="text-base font-bold text-[#f0e6d2]">
-                      Tổng kết trận · {summary.champion} ({summary.inGameName})
-                    </h2>
-                    <p className="text-xs text-slate-400 font-mono">
-                      KDA {summary.kda} · {summary.cs} CS · Thời lượng{" "}
-                      {summary.duration} · {summary.generatedAt}
-                    </p>
-                  </div>
-                </div>
-              </div>
-              <div className="p-5 text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">
-                {summary.markdown}
-              </div>
-            </div>
+            <MatchOverview
+              summary={summary}
+              onRegenerate={handleRegenerateInsight}
+            />
           ) : (
             <div className="h-full flex items-center justify-center text-sm text-slate-500">
-              Tổng kết sau trận sẽ tự động xuất hiện tại đây khi trận đấu kết thúc.
+              Màn hình Overview & AI Insight chuyên sâu sẽ tự động hiển thị tại đây ngay khi trận đấu kết thúc.
             </div>
           )}
         </main>

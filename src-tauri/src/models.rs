@@ -6,6 +6,8 @@ pub struct AppConfig {
     pub player_name: String,
     pub strat_model: String,
     pub vision_model: String,
+    #[serde(default = "default_insight_model")]
+    pub insight_model: String,
     pub periodic_strat_secs: u64,
     pub minimap_interval_secs: u64,
     pub tab_prompt_interval_secs: u64,
@@ -21,12 +23,17 @@ fn default_tts_provider() -> String {
     "edge_vi_female".to_string()
 }
 
+fn default_insight_model() -> String {
+    "gemini-4-carbon-high".to_string()
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             player_name: "NamPE15".to_string(),
             strat_model: "gemini-4-hydrogen-low".to_string(),
             vision_model: "gemini-4-hydrogen-low".to_string(),
+            insight_model: default_insight_model(),
             periodic_strat_secs: 15,
             minimap_interval_secs: 8,
             tab_prompt_interval_secs: 75,
@@ -303,14 +310,76 @@ pub struct StratCall {
     pub conversation_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineCheckpoint {
+    pub game_time: String,
+    pub game_time_secs: u64,
+    pub level: u32,
+    pub kda: String,
+    pub cs: u32,
+    pub gold: u32,
+    pub hp_pct: u32,
+    pub items: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PhaseAnalysis {
+    pub phase: String,
+    pub rating: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PostMatchInsight {
+    #[serde(default)]
+    pub grade: String,
+    #[serde(default)]
+    pub headline: String,
+    #[serde(default)]
+    pub phases: Vec<PhaseAnalysis>,
+    #[serde(default)]
+    pub strengths: Vec<String>,
+    #[serde(default)]
+    pub mistakes: Vec<String>,
+    #[serde(default, alias = "goal_execution")]
+    pub goal_execution: String,
+    #[serde(default, alias = "itemization_review")]
+    pub itemization_review: String,
+    #[serde(default, alias = "next_game_plan")]
+    pub next_game_plan: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchSummary {
     pub champion: String,
     pub in_game_name: String,
+    pub game_mode: String,
     pub kda: String,
     pub cs: u32,
+    pub cs_per_min: f64,
+    pub final_gold: u32,
+    pub kill_participation_pct: u32,
     pub duration: String,
+    pub duration_secs: u64,
+    pub my_items: Vec<ItemSnapshot>,
+    pub allies: Vec<PlayerSnapshot>,
+    pub enemies: Vec<PlayerSnapshot>,
+    pub objectives: Vec<ObjectiveSummary>,
+    pub events: Vec<TrackedEvent>,
+    pub goals: Vec<StratCall>,
+    pub goals_completed: usize,
+    pub goals_failed: usize,
+    pub goals_pending: usize,
+    pub timeline: Vec<TimelineCheckpoint>,
+    pub insight_status: String, // "generating" | "ready" | "error"
+    pub insight_model: String,
+    pub insight_latency_ms: Option<u64>,
+    pub insight_error: Option<String>,
+    pub ai_insight: Option<PostMatchInsight>,
     pub markdown: String,
     pub generated_at: String,
 }

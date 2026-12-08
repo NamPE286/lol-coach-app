@@ -2,12 +2,13 @@ use crate::capture::{capture_region, CaptureMode};
 use crate::events::EventTracker;
 use crate::input::TabTrigger;
 use crate::llm::{
-    analyze_vision_stateless, build_strat_prompt, parse_strat_response, MatchConversation,
+    analyze_vision_stateless, build_strat_prompt, generate_post_match_insight,
+    parse_strat_response, MatchConversation,
 };
 use crate::lol_api::{build_lol_http_client, fetch_live_game, normalize_snapshot};
 use crate::models::{
-    AppConfig, EngineStatus, MatchSnapshot, MatchSummary, StratCall, TrackedEvent, UiBootstrapState,
-    VisionInsight,
+    AppConfig, EngineStatus, MatchSnapshot, MatchSummary, StratCall, TimelineCheckpoint,
+    TrackedEvent, UiBootstrapState, VisionInsight,
 };
 use crate::tts::TtsEngine;
 use chrono::Local;
@@ -33,6 +34,9 @@ pub struct SharedCoachState {
     pub last_minimap: RwLock<Option<VisionInsight>>,
     pub last_tab: RwLock<Option<VisionInsight>>,
     pub latest_build_hint: RwLock<Option<String>>,
+    pub timeline: RwLock<Vec<TimelineCheckpoint>>,
+    pub vision_notes: RwLock<Vec<String>>,
+    pub last_ended_vision_notes: RwLock<Vec<String>>,
     pub summary: RwLock<Option<MatchSummary>>,
     pub tts: TtsEngine,
     pub tab_trigger: RwLock<Option<Arc<TabTrigger>>>,
@@ -53,6 +57,9 @@ impl SharedCoachState {
             last_minimap: RwLock::new(None),
             last_tab: RwLock::new(None),
             latest_build_hint: RwLock::new(None),
+            timeline: RwLock::new(Vec::new()),
+            vision_notes: RwLock::new(Vec::new()),
+            last_ended_vision_notes: RwLock::new(Vec::new()),
             summary: RwLock::new(None),
             tts,
             tab_trigger: RwLock::new(None),
@@ -72,6 +79,151 @@ impl SharedCoachState {
             last_tab: self.last_tab.read().await.clone(),
             latest_build_hint: self.latest_build_hint.read().await.clone(),
             summary: self.summary.read().await.clone(),
+        }
+    }
+}
+
+pub fn build_initial_match_summary(
+    last_snap: &MatchSnapshot,
+    events: Vec<TrackedEvent>,
+    goals: Vec<StratCall>,
+    timeline: Vec<TimelineCheckpoint>,
+    insight_model: String,
+) -> MatchSummary {
+    let me = last_snap.me.as_ref();
+    let cs = me.map(|m| m.cs).unwrap_or(0);
+    let duration_secs = last_snap.game_time_secs;
+    let mins = (duration_secs as f64 / 60.0).max(0.1);
+    let cs_per_min = ((cs as f64 / mins) * 10.0).round() / 10.0;
+
+    let team_kills: u32 = last_snap.allies.iter().map(|p| p.kills).sum();
+    let my_ka = me.map(|m| m.kills + m.assists).unwrap_or(0);
+    let kill_participation_pct = if team_kills > 0 {
+        ((my_ka as f64 / team_kills as f64) * 100.0).round().min(100.0) as u32
+    } else {
+        0
+    };
+
+    let mut goals_completed = 0usize;
+    let mut goals_failed = 0usize;
+    let mut goals_pending = 0usize;
+    for g in &goals {
+        match g.status.as_str() {
+            "completed" => goals_completed += 1,
+            "failed" => goals_failed += 1,
+            _ => goals_pending += 1,
+        }
+    }
+
+    MatchSummary {
+        champion: me.map(|m| m.champion.clone()).unwrap_or_default(),
+        in_game_name: me
+            .map(|m| m.in_game_name.clone())
+            .unwrap_or_else(|| "NamPE15".into()),
+        game_mode: last_snap.game_mode.clone(),
+        kda: me
+            .map(|m| format!("{}/{}/{}", m.kills, m.deaths, m.assists))
+            .unwrap_or_else(|| "0/0/0".into()),
+        cs,
+        cs_per_min,
+        final_gold: last_snap.current_gold,
+        kill_participation_pct,
+        duration: last_snap.game_time.clone(),
+        duration_secs,
+        my_items: me.map(|m| m.items.clone()).unwrap_or_default(),
+        allies: last_snap.allies.clone(),
+        enemies: last_snap.enemies.clone(),
+        objectives: last_snap.recent_objectives.clone(),
+        events,
+        goals,
+        goals_completed,
+        goals_failed,
+        goals_pending,
+        timeline,
+        insight_status: "generating".to_string(),
+        insight_model,
+        insight_latency_ms: None,
+        insight_error: None,
+        ai_insight: None,
+        markdown: String::new(),
+        generated_at: Local::now().format("%H:%M:%S").to_string(),
+    }
+}
+
+pub async fn run_post_match_insight_task(app: AppHandle, state: Arc<SharedCoachState>) {
+    let model = state.config.read().await.insight_model.clone();
+    let vision_notes = state.last_ended_vision_notes.read().await.clone();
+
+    let summary_snapshot = {
+        let mut guard = state.summary.write().await;
+        let Some(ref mut s) = *guard else {
+            return;
+        };
+        s.insight_status = "generating".to_string();
+        s.insight_model = model.clone();
+        s.insight_error = None;
+        let clone = s.clone();
+        let _ = app.emit("lol:summary", clone.clone());
+        clone
+    };
+
+    {
+        let mut st = state.status.write().await;
+        st.agy_busy = true;
+        emit_status(&app, &st);
+    }
+
+    let result = generate_post_match_insight(&model, &summary_snapshot, &vision_notes).await;
+
+    {
+        let mut st = state.status.write().await;
+        st.agy_busy = false;
+        emit_status(&app, &st);
+    }
+
+    let vi_tts = state.tts.is_vietnamese();
+    match result {
+        Ok((ai_insight, md, latency_ms)) => {
+            let updated = {
+                let mut guard = state.summary.write().await;
+                if let Some(ref mut s) = *guard {
+                    s.insight_status = "ready".to_string();
+                    s.insight_latency_ms = Some(latency_ms);
+                    s.insight_error = None;
+                    s.ai_insight = ai_insight;
+                    s.markdown = md;
+                    s.generated_at = Local::now().format("%H:%M:%S").to_string();
+                    Some(s.clone())
+                } else {
+                    None
+                }
+            };
+            if let Some(s) = updated {
+                let _ = app.emit("lol:summary", s);
+                state.tts.speak_async(
+                    if vi_tts {
+                        "Phân tích trận đấu đã xong, xem tổng kết"
+                    } else {
+                        "Post-match insight ready"
+                    },
+                    true,
+                );
+            }
+        }
+        Err(err) => {
+            let updated = {
+                let mut guard = state.summary.write().await;
+                if let Some(ref mut s) = *guard {
+                    s.insight_status = "error".to_string();
+                    s.insight_error = Some(err);
+                    Some(s.clone())
+                } else {
+                    None
+                }
+            };
+            if let Some(s) = updated {
+                let _ = app.emit("lol:summary", s);
+            }
         }
     }
 }
@@ -137,6 +289,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         let mut tracker = EventTracker::new();
         let mut prev_snap: Option<MatchSnapshot> = None;
         let mut last_tab_prompt = Instant::now();
+        let mut last_checkpoint_secs: u64 = 0;
         let mut was_in_game = false;
 
         loop {
@@ -157,11 +310,14 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         tracker.reset();
                         state_api.events.write().await.clear();
                         state_api.strats.write().await.clear();
+                        state_api.timeline.write().await.clear();
+                        state_api.vision_notes.write().await.clear();
                         *state_api.summary.write().await = None;
                         *state_api.last_minimap.write().await = None;
                         *state_api.last_tab.write().await = None;
                         *state_api.latest_build_hint.write().await = None;
                         last_tab_prompt = Instant::now();
+                        last_checkpoint_secs = 0;
 
                         {
                             let mut st = state_api.status.write().await;
@@ -209,8 +365,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         {
                             let mut ev_log = state_api.events.write().await;
                             ev_log.extend(new_events.iter().cloned());
-                            if ev_log.len() > 120 {
-                                let drain = ev_log.len() - 120;
+                            if ev_log.len() > 200 {
+                                let drain = ev_log.len() - 200;
                                 ev_log.drain(0..drain);
                             }
                         }
@@ -224,6 +380,31 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                     .join("+"),
                                 events: new_events,
                             });
+                        }
+                    }
+
+                    // Minute-by-minute timeline checkpoint for Post-Match Overview & AI Insight
+                    if snap.game_time_secs >= 60
+                        && snap.game_time_secs >= last_checkpoint_secs + 60
+                    {
+                        last_checkpoint_secs = snap.game_time_secs;
+                        if let Some(ref me) = snap.me {
+                            let cp = TimelineCheckpoint {
+                                game_time: snap.game_time.clone(),
+                                game_time_secs: snap.game_time_secs,
+                                level: me.level,
+                                kda: format!("{}/{}/{}", me.kills, me.deaths, me.assists),
+                                cs: me.cs,
+                                gold: snap.current_gold,
+                                hp_pct: snap.hp_pct,
+                                items: me.items.iter().map(|i| i.name.clone()).collect(),
+                            };
+                            let mut tl = state_api.timeline.write().await;
+                            tl.push(cp);
+                            if tl.len() > 60 {
+                                let drain = tl.len() - 60;
+                                tl.drain(0..drain);
+                            }
                         }
                     }
 
@@ -326,6 +507,28 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
 
                             if let Ok(insight) = vis {
                                 *state_vis.last_minimap.write().await = Some(insight.clone());
+                                {
+                                    let pos_str = insight
+                                        .champions
+                                        .iter()
+                                        .map(|c| format!("{}:{}", c.champion, c.position))
+                                        .collect::<Vec<_>>()
+                                        .join(", ");
+                                    let note = format!(
+                                        "[{} Minimap] pos=[{}] wave={} opp={} danger={}",
+                                        insight.game_time,
+                                        pos_str,
+                                        insight.wave_state,
+                                        insight.opportunity,
+                                        insight.danger
+                                    );
+                                    let mut vn = state_vis.vision_notes.write().await;
+                                    vn.push(note);
+                                    if vn.len() > 25 {
+                                        let drain = vn.len() - 25;
+                                        vn.drain(0..drain);
+                                    }
+                                }
                                 let _ = app_vis.emit("lol:vision", insight.clone());
 
                                 let has_opp = !insight.opportunity.is_empty()
@@ -389,6 +592,18 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             .await
             {
                 *state_tab_proc.last_tab.write().await = Some(insight.clone());
+                {
+                    let note = format!(
+                        "[{} TAB] timers={} summary={}",
+                        insight.game_time, insight.objective_timers, insight.summary
+                    );
+                    let mut vn = state_tab_proc.vision_notes.write().await;
+                    vn.push(note);
+                    if vn.len() > 25 {
+                        let drain = vn.len() - 25;
+                        vn.drain(0..drain);
+                    }
+                }
                 let _ = app_tab_proc.emit("lol:vision", insight);
                 let _ = strat_tx_tab.send(StratSignal {
                     trigger: "TabScoreboard".to_string(),
@@ -458,52 +673,10 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 }
             }
 
-            // Handle End-of-Match Summary inside the SAME match conversation!
+            // Handle End-of-Match: immediately emit Overview & launch Medium-High AI Insight
             if let Some(last_snap) = ended_snap {
-                if let Some(ref mut conv) = match_conv {
-                    {
-                        let mut st = state_strat.status.write().await;
-                        st.agy_busy = true;
-                        emit_status(&app_strat, &st);
-                    }
-                    let vi_tts = state_strat.tts.is_vietnamese();
-                    let summary_prompt = format!(
-                        "The match just ENDED at {}. Final snapshot:\n{}\n\
-Write a concise, structured post-game review in Vietnamese (always `Champ (InGameName)` and ENGLISH item names): \
-1) Match Overview, 2) What went well, 3) Mistakes & Key Turning Points, 4) Top 2 actionable improvements for next game.",
-                        last_snap.game_time,
-                        build_strat_prompt(false, "MatchEnded", &last_snap, &[], None, None, &[], vi_tts)
-                    );
-                    let resp = conv.send_turn(&summary_prompt).await;
-                    {
-                        let mut st = state_strat.status.write().await;
-                        st.agy_busy = false;
-                        emit_status(&app_strat, &st);
-                    }
-                    if let Ok(turn) = resp {
-                        let me = last_snap.me.as_ref();
-                        let summary = MatchSummary {
-                            champion: me.map(|m| m.champion.clone()).unwrap_or_default(),
-                            in_game_name: me.map(|m| m.in_game_name.clone()).unwrap_or_else(|| "NamPE15".into()),
-                            kda: me
-                                .map(|m| format!("{}/{}/{}", m.kills, m.deaths, m.assists))
-                                .unwrap_or_else(|| "0/0/0".into()),
-                            cs: me.map(|m| m.cs).unwrap_or(0),
-                            duration: last_snap.game_time.clone(),
-                            markdown: turn.response,
-                            generated_at: Local::now().format("%H:%M:%S").to_string(),
-                        };
-                        *state_strat.summary.write().await = Some(summary.clone());
-                        let _ = app_strat.emit("lol:summary", summary);
-                        state_strat.tts.speak_async(
-                            if vi_tts {
-                                "Hết trận, xem tổng kết"
-                            } else {
-                                "Match ended, check summary"
-                            },
-                            true,
-                        );
-                    }
+                if let Some(overlay) = app_strat.get_webview_window("overlay") {
+                    let _ = overlay.hide();
                 }
                 if let Some(conv) = match_conv.take() {
                     conv.close().await;
@@ -511,6 +684,38 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
                 saved_cid = None;
                 is_first_turn = true;
                 goal_seq = 0;
+
+                let vi_tts = state_strat.tts.is_vietnamese();
+                let insight_model = state_strat.config.read().await.insight_model.clone();
+                let events_snap = state_strat.events.read().await.clone();
+                let goals_snap = state_strat.strats.read().await.clone();
+                let timeline_snap = state_strat.timeline.read().await.clone();
+                let vision_snap = state_strat.vision_notes.read().await.clone();
+                *state_strat.last_ended_vision_notes.write().await = vision_snap;
+
+                let initial_summary = build_initial_match_summary(
+                    &last_snap,
+                    events_snap,
+                    goals_snap,
+                    timeline_snap,
+                    insight_model,
+                );
+                *state_strat.summary.write().await = Some(initial_summary.clone());
+                let _ = app_strat.emit("lol:summary", initial_summary);
+                state_strat.tts.speak_async(
+                    if vi_tts {
+                        "Hết trận, đang tạo phân tích chuyên sâu"
+                    } else {
+                        "Match ended, generating analysis"
+                    },
+                    true,
+                );
+
+                let app_ins = app_strat.clone();
+                let state_ins = state_strat.clone();
+                tokio::spawn(async move {
+                    run_post_match_insight_task(app_ins, state_ins).await;
+                });
                 continue;
             }
 

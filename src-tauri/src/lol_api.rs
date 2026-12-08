@@ -146,10 +146,13 @@ pub fn normalize_snapshot(raw: &AllGameData, preferred_ign: &str) -> Option<Matc
                     | "HordeKill"
                     | "TurretKilled"
                     | "InhibKilled"
+                    | "FirstBlood"
+                    | "FirstBrick"
+                    | "Ace"
             )
         })
         .rev()
-        .take(8)
+        .take(40)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
