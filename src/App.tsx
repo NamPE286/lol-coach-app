@@ -9,6 +9,7 @@ import { TeamPanel } from "./components/TeamPanel";
 import { EventTimeline } from "./components/EventTimeline";
 import { MatchOverview } from "./components/MatchOverview";
 import { SettingsModal } from "./components/SettingsModal";
+import { getUiStrings } from "./i18n";
 import type {
   AppConfig,
   EngineStatus,
@@ -33,6 +34,9 @@ const DEFAULT_CONFIG: AppConfig = {
   overlayEnabled: true,
   ttsRate: 2,
   ttsProvider: "edge_vi_male",
+  uiLanguage: "vi",
+  gameLanguage: "auto",
+  ttsLanguage: "vi",
 };
 
 type AppTab = "strat" | "players" | "summary";
@@ -48,6 +52,7 @@ export function App() {
     lolWindow: null,
     overlayVisible: false,
     overlayLocked: true,
+    detectedGameLanguage: "en",
   });
   const [snapshot, setSnapshot] = useState<MatchSnapshot | null>(null);
   const [events, setEvents] = useState<TrackedEvent[]>([]);
@@ -58,6 +63,8 @@ export function App() {
   const [summary, setSummary] = useState<MatchSummary | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>("strat");
   const [showSettings, setShowSettings] = useState(false);
+
+  const t = getUiStrings(config.uiLanguage);
 
   useEffect(() => {
     invoke<UiBootstrapState>("get_initial_state")
@@ -77,6 +84,9 @@ export function App() {
     const unlisteners: Array<() => void> = [];
 
     listen<EngineStatus>("lol:engine_status", (e) => setStatus(e.payload)).then(
+      (u) => unlisteners.push(u)
+    );
+    listen<AppConfig>("lol:config_updated", (e) => setConfig(e.payload)).then(
       (u) => unlisteners.push(u)
     );
     listen<MatchSnapshot>("lol:state", (e) => setSnapshot(e.payload)).then(
@@ -144,18 +154,19 @@ export function App() {
     const nextCfg = { ...config, ttsProvider: provider };
     const saved = await invoke<AppConfig>("update_config", { config: nextCfg });
     setConfig(saved);
-    const preview =
-      provider !== "sapi_en"
-        ? "Đã đổi giọng đọc coach thành công"
-        : "Coach voice updated";
+    const useVi = saved.ttsLanguage === "vi" && provider !== "sapi_en";
+    const preview = useVi
+      ? "Đã đổi giọng đọc coach thành công"
+      : "Coach voice updated";
     await invoke("test_tts", { text: preview });
   };
 
   const handleTestTts = async () => {
-    const sample =
-      config.ttsProvider !== "sapi_en"
-        ? "Coach sẵn sàng, chúc bạn thắng trận!"
-        : "Coach ready, good luck";
+    const useVi =
+      config.ttsLanguage === "vi" && config.ttsProvider !== "sapi_en";
+    const sample = useVi
+      ? "Coach sẵn sàng, chúc bạn thắng trận!"
+      : "Coach ready, good luck!";
     await invoke("test_tts", { text: sample });
   };
 
@@ -189,7 +200,9 @@ export function App() {
         opportunity: "none",
         danger: "none",
         objectiveTimers: "",
-        summary: "Chụp 1/4 góc dưới phải thành công",
+        summary: t.en
+          ? "Bottom-right 1/4 capture OK"
+          : "Chụp 1/4 góc dưới phải thành công",
         latencyMs: 0,
         previewB64: b64,
       });
@@ -219,6 +232,8 @@ export function App() {
         overlayVisible={status.overlayVisible}
         overlayLocked={status.overlayLocked}
         ttsProvider={config.ttsProvider}
+        ttsLanguage={config.ttsLanguage}
+        uiLanguage={config.uiLanguage}
         onStart={handleStart}
         onStop={handleStop}
         onRequestTab={handleRequestTab}
@@ -238,7 +253,7 @@ export function App() {
             activeTab === "strat" ? "hex-tab-active" : "hex-tab"
           }`}
         >
-          <Swords className="w-3.5 h-3.5 text-[#C89B3C]" /> Live Strat & Mục tiêu
+          <Swords className="w-3.5 h-3.5 text-[#C89B3C]" /> {t.tabLiveStrat}
           {pendingGoalsCount > 0 && (
             <span className="px-1.5 py-0.2 rounded-[2px] bg-[#C89B3C]/20 border border-[#C89B3C]/50 text-[#F0E6D2] font-mono text-[10px]">
               {pendingGoalsCount}
@@ -252,7 +267,7 @@ export function App() {
             activeTab === "players" ? "hex-tab-active" : "hex-tab"
           }`}
         >
-          <Users className="w-3.5 h-3.5 text-[#0AC8B9]" /> Players & Trang bị
+          <Users className="w-3.5 h-3.5 text-[#0AC8B9]" /> {t.tabPlayers}
           {totalPlayers > 0 && (
             <span className="px-1.5 py-0.2 rounded-[2px] bg-[#0AC8B9]/15 border border-[#0AC8B9]/40 text-[#CDFAFA] font-mono text-[10px]">
               {snapshot?.allies.length ?? 0}v{snapshot?.enemies.length ?? 0}
@@ -266,7 +281,7 @@ export function App() {
             activeTab === "summary" ? "hex-tab-active" : "hex-tab"
           }`}
         >
-          <Trophy className="w-3.5 h-3.5 text-[#C89B3C]" /> Overview & Insight
+          <Trophy className="w-3.5 h-3.5 text-[#C89B3C]" /> {t.tabOverview}
           {summary?.insightStatus === "generating" ? (
             <Loader2 className="w-3.5 h-3.5 text-[#0AC8B9] animate-spin" />
           ) : summary?.insightStatus === "ready" ? (
@@ -280,17 +295,16 @@ export function App() {
           <div className="px-4 py-1.5 bg-[#3B1016]/90 border-b border-[#D13639]/80 text-xs text-[#FFD0D2] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-[#C89B3C] shrink-0" />
             <span>
-              Phát hiện LoL ({status.lolWindow.width}×{status.lolWindow.height}) đang chạy{" "}
-              <strong>Fullscreen Exclusive</strong> — Windows chặn mọi overlay đè lên chế độ này. Hãy vào{" "}
-              <strong>LoL → Video → Window Mode</strong> chọn{" "}
-              <strong className="text-[#CDFAFA]">Borderless (Không viền)</strong> để Overlay hiện trong game!
+              {t.en
+                ? `LoL (${status.lolWindow.width}×${status.lolWindow.height}) is running in Fullscreen Exclusive — Windows blocks overlays on Fullscreen Exclusive. Set LoL → Video → Window Mode to Borderless!`
+                : `Phát hiện LoL (${status.lolWindow.width}×${status.lolWindow.height}) đang chạy Fullscreen Exclusive — Windows chặn mọi overlay đè lên chế độ này. Hãy vào LoL → Video → Window Mode chọn Borderless (Không viền) để Overlay hiện trong game!`}
             </span>
           </div>
         )}
 
       {status.lastError && (
         <div className="px-4 py-1.5 bg-[#3B1016]/90 border-b border-[#D13639]/70 text-xs text-[#FFD0D2] font-mono">
-          Lỗi: {status.lastError}
+          Error: {status.lastError}
         </div>
       )}
 
@@ -301,17 +315,23 @@ export function App() {
               snapshot={snapshot}
               lastMinimap={lastMinimap}
               latestBuildHint={latestBuildHint}
+              uiLanguage={config.uiLanguage}
               onTestMinimap={handleTestMinimap}
             />
             <StratFeed
               strats={strats}
               conversationId={status.conversationId}
+              uiLanguage={config.uiLanguage}
               onUpdateGoalStatus={handleUpdateGoalStatus}
             />
           </section>
 
           <aside className="xl:col-span-4 flex flex-col gap-3 min-h-0 overflow-y-auto pr-0.5">
-            <EventTimeline events={events} lastTab={lastTab} />
+            <EventTimeline
+              events={events}
+              lastTab={lastTab}
+              uiLanguage={config.uiLanguage}
+            />
           </aside>
         </main>
       )}
@@ -321,6 +341,7 @@ export function App() {
           <TeamPanel
             allies={snapshot?.allies ?? []}
             enemies={snapshot?.enemies ?? []}
+            uiLanguage={config.uiLanguage}
           />
         </main>
       )}
@@ -330,6 +351,7 @@ export function App() {
           {summary ? (
             <MatchOverview
               summary={summary}
+              uiLanguage={config.uiLanguage}
               onRegenerate={handleRegenerateInsight}
             />
           ) : (
@@ -337,10 +359,10 @@ export function App() {
               <div className="hex-panel-gold px-8 py-6 max-w-md">
                 <Trophy className="w-8 h-8 text-[#C89B3C] mx-auto mb-2" />
                 <p className="font-lol-display text-sm font-bold uppercase tracking-wider text-[#F0E6D2]">
-                  Chờ kết thúc trận đấu
+                  {t.waitingEndTitle}
                 </p>
                 <p className="text-xs text-[#A09B8C] mt-1">
-                  Màn hình Overview & AI Insight chuyên sâu sẽ tự động hiển thị tại đây ngay khi trận đấu kết thúc.
+                  {t.waitingEndDesc}
                 </p>
               </div>
             </div>
@@ -351,6 +373,7 @@ export function App() {
       {showSettings && (
         <SettingsModal
           config={config}
+          detectedGameLanguage={status.detectedGameLanguage}
           onSave={handleSaveConfig}
           onClose={() => setShowSettings(false)}
         />

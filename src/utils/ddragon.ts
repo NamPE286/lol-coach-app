@@ -47,6 +47,41 @@ export function getChampionIconUrl(
   return `https://ddragon.leagueoflegends.com/cdn/${version}/img/champion/${resolved}.png`;
 }
 
+type ItemJsonPayload = {
+  data?: Record<
+    string,
+    {
+      name?: string;
+      gold?: { purchasable?: boolean };
+      maps?: Record<string, boolean>;
+      inStore?: boolean;
+    }
+  >;
+};
+
+function indexItemsIntoMap(
+  json: ItemJsonPayload,
+  catalogMap: Map<string, { item: DDragonItem; score: number }>
+) {
+  for (const [idStr, meta] of Object.entries(json.data ?? {})) {
+    const id = Number(idStr);
+    const name = meta.name?.trim();
+    if (!id || !name || name.length < 3) continue;
+    const srMap = meta.maps?.["11"] !== false ? 4 : 0;
+    const purchasable = meta.gold?.purchasable ? 2 : 0;
+    const inStore = meta.inStore !== false ? 1 : 0;
+    const score = srMap + purchasable + inStore;
+    const lower = name.toLowerCase();
+    const existing = catalogMap.get(lower);
+    if (!existing || score > existing.score) {
+      catalogMap.set(lower, {
+        item: { id, name, lower },
+        score,
+      });
+    }
+  }
+}
+
 async function fetchDDragon(): Promise<DDragonStore> {
   try {
     const vResp = await fetch("https://ddragon.leagueoflegends.com/api/versions.json");
@@ -58,43 +93,18 @@ async function fetchDDragon(): Promise<DDragonStore> {
       }
     }
 
-    const [iResp, cResp] = await Promise.all([
+    const [iEnResp, iViResp, cResp] = await Promise.all([
       fetch(`https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/item.json`),
+      fetch(`https://ddragon.leagueoflegends.com/cdn/${version}/data/vi_VN/item.json`),
       fetch(`https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/champion.json`),
     ]);
 
     const catalogMap = new Map<string, { item: DDragonItem; score: number }>();
-    if (iResp.ok) {
-      const json = (await iResp.json()) as {
-        data?: Record<
-          string,
-          {
-            name?: string;
-            gold?: { purchasable?: boolean; total?: number };
-            maps?: Record<string, boolean>;
-            inStore?: boolean;
-          }
-        >;
-      };
-      const entries = Object.entries(json.data ?? {});
-      for (const [idStr, meta] of entries) {
-        const id = Number(idStr);
-        const name = meta.name?.trim();
-        if (!id || !name || name.length < 3) continue;
-        // Prefer standard Summoner's Rift purchasable items over Arena/Ornn duplicates
-        const srMap = meta.maps?.["11"] !== false ? 4 : 0;
-        const purchasable = meta.gold?.purchasable ? 2 : 0;
-        const inStore = meta.inStore !== false ? 1 : 0;
-        const score = srMap + purchasable + inStore;
-        const lower = name.toLowerCase();
-        const existing = catalogMap.get(lower);
-        if (!existing || score > existing.score) {
-          catalogMap.set(lower, {
-            item: { id, name, lower },
-            score,
-          });
-        }
-      }
+    if (iEnResp.ok) {
+      indexItemsIntoMap((await iEnResp.json()) as ItemJsonPayload, catalogMap);
+    }
+    if (iViResp.ok) {
+      indexItemsIntoMap((await iViResp.json()) as ItemJsonPayload, catalogMap);
     }
 
     const championMap: Record<string, string> = {};
@@ -133,7 +143,7 @@ export function loadDDragon(): Promise<DDragonStore> {
 
 function isWordBoundaryChar(ch: string | undefined): boolean {
   if (!ch) return true;
-  return !/[a-z0-9]/i.test(ch);
+  return !/[\p{L}\p{N}]/u.test(ch);
 }
 
 export function matchItemsInText(
@@ -144,10 +154,12 @@ export function matchItemsInText(
   if (!text || catalog.length === 0) return [];
   const lowerText = text.toLowerCase();
   const found: ItemSnapshot[] = [];
+  const seenIds = new Set<number>();
   const occupied: Array<[number, number]> = [];
 
   for (const item of catalog) {
     if (found.length >= maxItems) break;
+    if (seenIds.has(item.id)) continue;
     const idx = lowerText.indexOf(item.lower);
     if (idx === -1) continue;
     const end = idx + item.lower.length;
@@ -160,6 +172,7 @@ export function matchItemsInText(
     const overlaps = occupied.some(([s, e]) => !(end <= s || idx >= e));
     if (overlaps) continue;
     occupied.push([idx, end]);
+    seenIds.add(item.id);
     found.push({ id: item.id, name: item.name });
   }
   return found;

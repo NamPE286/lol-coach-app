@@ -1,16 +1,21 @@
 import React from "react";
 import { Radio } from "lucide-react";
 import type { TrackedEvent, VisionInsight } from "../types";
+import { getUiStrings } from "../i18n";
 
 interface EventTimelineProps {
   events: TrackedEvent[];
   lastTab: VisionInsight | null;
+  uiLanguage: string;
 }
 
 export const EventTimeline: React.FC<EventTimelineProps> = ({
   events,
   lastTab,
+  uiLanguage,
 }) => {
+  const t = getUiStrings(uiLanguage);
+
   const colorFor = (sev: string) => {
     switch (sev) {
       case "danger":
@@ -28,17 +33,19 @@ export const EventTimeline: React.FC<EventTimelineProps> = ({
     <div className="hex-panel p-3.5 flex flex-col min-h-0 flex-1">
       <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-[#463714]/80">
         <h3 className="font-lol-display text-xs font-bold uppercase tracking-[0.1em] text-[#C8AA6E] flex items-center gap-1.5">
-          <Radio className="w-3.5 h-3.5 text-[#0AC8B9]" /> Nhật ký sự kiện & TAB
+          <Radio className="w-3.5 h-3.5 text-[#0AC8B9]" /> {t.eventFeedTitle}
         </h3>
         <span className="text-[10px] text-[#A09B8C] font-mono">
-          {events.length} sự kiện
+          {events.length} {t.eventsUnit}
         </span>
       </div>
 
       {lastTab && (
         <div className="mb-3 p-2.5 rounded-[2px] bg-[#071C28]/90 border border-[#0AC8B9]/50 text-[11px]">
           <div className="flex items-center justify-between text-[#0AC8B9] font-bold uppercase tracking-wider mb-1">
-            <span>Bảng điểm TAB ({lastTab.gameTime})</span>
+            <span>
+              {t.tabBoardLabel} ({lastTab.gameTime})
+            </span>
             <span className="font-mono text-[10px] text-[#CDFAFA]">
               {lastTab.latencyMs}ms
             </span>
@@ -55,7 +62,7 @@ export const EventTimeline: React.FC<EventTimelineProps> = ({
       <div className="space-y-1.5 overflow-y-auto pr-1 flex-1">
         {events.length === 0 ? (
           <p className="text-xs text-[#A09B8C] py-6 text-center italic">
-            Chưa có sự kiện nào trong trận đấu
+            {t.noEventsYet}
           </p>
         ) : (
           [...events].reverse().map((ev) => (

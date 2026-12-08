@@ -11,7 +11,10 @@ use crate::models::{
     TimelineCheckpoint, TrackedEvent, UiBootstrapState, VisionInsight,
 };
 use crate::tts::TtsEngine;
-use crate::window_tracker::{detect_lol_window, position_overlay_for_lol};
+use crate::window_tracker::{
+    detect_language_from_items, detect_lol_game_language, detect_lol_window,
+    position_overlay_for_lol,
+};
 use chrono::Local;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -53,7 +56,12 @@ pub struct SharedCoachState {
 impl SharedCoachState {
     pub fn new() -> Self {
         let cfg = AppConfig::default();
-        let tts = TtsEngine::new(cfg.tts_enabled, cfg.tts_rate, cfg.tts_provider.clone());
+        let tts = TtsEngine::new(
+            cfg.tts_enabled,
+            cfg.tts_rate,
+            cfg.tts_provider.clone(),
+            cfg.tts_language.clone(),
+        );
         Self {
             config: RwLock::new(cfg),
             status: RwLock::new(EngineStatus::default()),
@@ -159,7 +167,20 @@ pub fn build_initial_match_summary(
 }
 
 pub async fn run_post_match_insight_task(app: AppHandle, state: Arc<SharedCoachState>) {
-    let model = state.config.read().await.insight_model.clone();
+    let (model, ui_lang, game_lang_cfg) = {
+        let cfg = state.config.read().await;
+        (
+            cfg.insight_model.clone(),
+            cfg.ui_language.clone(),
+            cfg.game_language.clone(),
+        )
+    };
+    let detected_game_lang = state.status.read().await.detected_game_language.clone();
+    let effective_game_lang = if game_lang_cfg.eq_ignore_ascii_case("auto") {
+        detected_game_lang
+    } else {
+        game_lang_cfg
+    };
     let vision_notes = state.last_ended_vision_notes.read().await.clone();
 
     let summary_snapshot = {
@@ -181,7 +202,14 @@ pub async fn run_post_match_insight_task(app: AppHandle, state: Arc<SharedCoachS
         emit_status(&app, &st);
     }
 
-    let result = generate_post_match_insight(&model, &summary_snapshot, &vision_notes).await;
+    let result = generate_post_match_insight(
+        &model,
+        &summary_snapshot,
+        &vision_notes,
+        &ui_lang,
+        &effective_game_lang,
+    )
+    .await;
 
     {
         let mut st = state.status.write().await;
@@ -248,8 +276,20 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         }
     }
 
-    // Do not force-show overlay while idling outside a match; only detect initial LoL window
-    let init_win = tokio::task::spawn_blocking(detect_lol_window).await.ok();
+    // Do not force-show overlay while idling outside a match; detect initial LoL window & locale
+    let (init_win, init_game_lang) = tokio::task::spawn_blocking(|| {
+        (detect_lol_window(), detect_lol_game_language())
+    })
+    .await
+    .unwrap_or_else(|_| (LolWindowInfo {
+        found: false,
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        window_mode: "unknown".into(),
+        is_minimized: false,
+    }, "en".into()));
 
     // Reset per-session logs while preserving config
     {
@@ -257,7 +297,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         st.running = true;
         st.phase = "waiting".to_string();
         st.tab_status = "idle".to_string();
-        st.lol_window = init_win;
+        st.lol_window = Some(init_win);
+        st.detected_game_language = init_game_lang;
         st.overlay_locked = state.overlay_locked.load(Ordering::Relaxed);
         st.last_error = None;
         emit_status(&app, &st);
@@ -396,6 +437,25 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         st.lol_window = last_lol_win.clone();
                         st.overlay_visible = overlay_vis_state;
                         emit_status(&app_api, &st);
+                    }
+
+                    // Auto-detect live in-game item language from Riot Live Client API items
+                    let all_items: Vec<_> = snap
+                        .allies
+                        .iter()
+                        .chain(snap.enemies.iter())
+                        .flat_map(|p| p.items.iter().cloned())
+                        .collect();
+                    if let Some(live_lang) = detect_language_from_items(&all_items) {
+                        let changed = {
+                            let st = state_api.status.read().await;
+                            st.detected_game_language != live_lang
+                        };
+                        if changed {
+                            let mut st = state_api.status.write().await;
+                            st.detected_game_language = live_lang.to_string();
+                            emit_status(&app_api, &st);
+                        }
                     }
 
                     let vision_latest = state_api.last_minimap.read().await.clone();
@@ -855,6 +915,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             let tab = state_strat.last_tab.read().await.clone();
             let tab_age_secs = tab_trigger_strat.seconds_since_last_capture();
             let vi_tts = state_strat.tts.is_vietnamese();
+            let effective_game_lang = if cfg.game_language.eq_ignore_ascii_case("auto") {
+                state_strat.status.read().await.detected_game_language.clone()
+            } else {
+                cfg.game_language.clone()
+            };
             let active_goals: Vec<StratCall> = {
                 let log = state_strat.strats.read().await;
                 if log.is_empty() {
@@ -874,7 +939,9 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 tab.as_ref(),
                 tab_age_secs,
                 &active_goals,
-                vi_tts,
+                &cfg.ui_language,
+                &effective_game_lang,
+                &cfg.tts_language,
             );
 
             {

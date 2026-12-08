@@ -18,9 +18,11 @@ import type { MatchSummary, PlayerSnapshot } from "../types";
 import { ItemIcon, ItemIconRow } from "./ItemIcon";
 import { ChampionAvatar } from "./ChampionAvatar";
 import { useDDragon } from "../utils/ddragon";
+import { getUiStrings } from "../i18n";
 
 interface MatchOverviewProps {
   summary: MatchSummary;
+  uiLanguage: string;
   onRegenerate: () => void;
 }
 
@@ -29,7 +31,8 @@ const MiniScoreboardColumn: React.FC<{
   players: PlayerSnapshot[];
   accent: string;
   headerCls: string;
-}> = ({ title, players, accent, headerCls }) => (
+  champsUnit: string;
+}> = ({ title, players, accent, headerCls, champsUnit }) => (
   <div className="hex-panel p-3.5">
     <div
       className={`flex items-center justify-between px-3 py-1.5 rounded-[2px] mb-2.5 ${headerCls}`}
@@ -40,7 +43,7 @@ const MiniScoreboardColumn: React.FC<{
         {title}
       </span>
       <span className="text-[11px] font-mono text-[#F0E6D2]">
-        {players.length} tướng
+        {players.length} {champsUnit}
       </span>
     </div>
     <div className="space-y-2">
@@ -89,8 +92,10 @@ const MiniScoreboardColumn: React.FC<{
 
 export const MatchOverview: React.FC<MatchOverviewProps> = ({
   summary,
+  uiLanguage,
   onRegenerate,
 }) => {
+  const t = getUiStrings(uiLanguage);
   const { version, findItems } = useDDragon();
   const insight = summary.aiInsight;
   const totalGoals =
@@ -124,7 +129,6 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto space-y-4 pb-6">
-      {/* 1. Post-Game Lobby Hero Banner */}
       <section className="hex-panel-gold p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-4">
@@ -136,7 +140,7 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                   >
                     <div className="-rotate-45 text-center leading-none">
                       <div className="text-[8px] font-bold uppercase opacity-75">
-                        HẠNG
+                        {t.gradeLabel}
                       </div>
                       <div className="font-lol-display text-xl font-extrabold">
                         {insight.grade}
@@ -174,7 +178,7 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                 </p>
               ) : (
                 <p className="mt-1 text-xs text-[#A09B8C]">
-                  Tổng quan trận đấu & phân tích chiến thuật hậu trận
+                  {t.tabOverview}
                 </p>
               )}
 
@@ -184,7 +188,7 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                   size="md"
                   slots={6}
                   showNames
-                  emptyText="Không có trang bị cuối trận"
+                  emptyText={t.noItemsYet}
                 />
               </div>
             </div>
@@ -208,16 +212,15 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                 ) : (
                   <RefreshCw className="w-3.5 h-3.5" />
                 )}
-                Phân tích lại
+                {t.reanalyze}
               </button>
             </div>
             <span className="text-[11px] text-[#A09B8C] font-mono">
-              Tạo lúc {summary.generatedAt}
+              {t.generatedAt} {summary.generatedAt}
             </span>
           </div>
         </div>
 
-        {/* Stat KPI Plaques */}
         <div className="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-2.5">
           <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
             <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
@@ -229,18 +232,18 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
           </div>
           <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
             <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
-              Chỉ số lính (CS)
+              {t.csLabel}
             </div>
             <div className="mt-0.5 text-base font-bold font-mono text-[#F0E6D2]">
               {summary.cs}{" "}
               <span className="text-xs text-[#0AC8B9]">
-                ({summary.csPerMin}/p)
+                ({summary.csPerMin}/m)
               </span>
             </div>
           </div>
           <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
             <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
-              Tham gia hạ gục
+              {t.kpLabel}
             </div>
             <div className="mt-0.5 text-base font-bold font-mono text-[#2ED88B]">
               {summary.killParticipationPct}%
@@ -248,7 +251,7 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
           </div>
           <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
             <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
-              Vàng dư cuối trận
+              {t.goldLabel}
             </div>
             <div className="mt-0.5 text-base font-bold font-mono text-[#C89B3C]">
               {summary.finalGold}g
@@ -256,25 +259,24 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
           </div>
           <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
             <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
-              Mục tiêu Coach
+              {t.coachGoalsLabel}
             </div>
             <div className="mt-0.5 text-base font-bold font-mono text-[#F0E6D2]">
               {summary.goalsCompleted}/{totalGoals}{" "}
-              <span className="text-xs text-[#A09B8C]">làm được</span>
+              <span className="text-xs text-[#A09B8C]">{t.doneShort}</span>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 2. Medium-High Model AI Deep Insight Panel */}
       <section className="hex-panel p-5 space-y-4">
         <div className="flex items-center justify-between pb-2 border-b border-[#463714]/80">
           <h3 className="font-lol-display text-sm font-bold uppercase tracking-[0.1em] text-[#C8AA6E] flex items-center gap-2">
-            <Brain className="w-4 h-4 text-[#0AC8B9]" /> Phân tích chuyên sâu (AI Insight)
+            <Brain className="w-4 h-4 text-[#0AC8B9]" /> {t.aiInsightTitle}
           </h3>
           {summary.insightStatus === "ready" && (
             <span className="px-2.5 py-0.5 rounded-[2px] text-[10px] font-bold uppercase tracking-wider bg-[#07262B] text-[#CDFAFA] border border-[#0AC8B9]/60">
-              Hoàn tất
+              {t.insightReady}
             </span>
           )}
         </div>
@@ -284,15 +286,11 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
             <Loader2 className="w-7 h-7 text-[#0AC8B9] animate-spin shrink-0" />
             <div>
               <p className="text-sm font-semibold text-[#CDFAFA]">
-                Đang tổng hợp toàn bộ dữ liệu trận & diễn biến bằng{" "}
+                {t.insightGenerating}{" "}
                 <span className="font-mono text-[#C89B3C]">
                   {summary.insightModel}
                 </span>
                 ...
-              </p>
-              <p className="text-xs text-[#A09B8C] mt-1">
-                Bao gồm bảng điểm 10 người, mốc farm/vàng từng phút, rồng/baron/trụ,
-                sự kiện trận đấu, vision minimap/TAB và lịch sử mục tiêu.
               </p>
             </div>
           </div>
@@ -301,27 +299,23 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
         {summary.insightStatus === "error" && (
           <div className="rounded-[2px] bg-[#3B1016]/80 border border-[#D13639] p-4 flex items-center justify-between gap-3 text-xs text-[#FFD0D2]">
             <span>
-              Không tạo được AI Insight: {summary.insightError || "Unknown error"}
+              {t.insightErrorPrefix} {summary.insightError || "Unknown error"}
             </span>
             <button
               onClick={onRegenerate}
               className="hex-btn-stop px-3 py-1 font-semibold shrink-0"
             >
-              Thử lại
+              {t.retry}
             </button>
           </div>
         )}
 
         {insight ? (
           <div className="space-y-4">
-            {/* Phase Analysis */}
             {insight.phases.length > 0 && (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {insight.phases.map((p, idx) => (
-                  <div
-                    key={`${p.phase}-${idx}`}
-                    className="hex-card p-3.5"
-                  >
+                  <div key={`${p.phase}-${idx}`} className="hex-card p-3.5">
                     <div className="flex items-center justify-between gap-2 mb-1.5">
                       <span className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C89B3C]">
                         {p.phase}
@@ -338,11 +332,10 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
               </div>
             )}
 
-            {/* Strengths & Mistakes */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="rounded-[2px] bg-[#071D17]/75 border border-[#1E6E52] border-l-2 border-l-[#2ED88B] p-4">
                 <h4 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#6EE7B7] flex items-center gap-1.5 mb-2">
-                  <Sparkles className="w-3.5 h-3.5" /> Điểm làm tốt
+                  <Sparkles className="w-3.5 h-3.5" /> {t.strengthsTitle}
                 </h4>
                 <ul className="space-y-1.5 text-xs text-[#F0E6D2] list-disc pl-4">
                   {insight.strengths.map((s, i) => (
@@ -355,7 +348,7 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
 
               <div className="rounded-[2px] bg-[#1D090E]/75 border border-[#6E1E26] border-l-2 border-l-[#D13639] p-4">
                 <h4 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#FFD0D2] flex items-center gap-1.5 mb-2">
-                  <ShieldAlert className="w-3.5 h-3.5" /> Sai lầm & Bước ngoặt
+                  <ShieldAlert className="w-3.5 h-3.5" /> {t.mistakesTitle}
                 </h4>
                 <ul className="space-y-1.5 text-xs text-[#F0E6D2] list-disc pl-4">
                   {insight.mistakes.map((m, i) => (
@@ -367,12 +360,11 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
               </div>
             </div>
 
-            {/* Goal Execution & Itemization */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {insight.goalExecution && (
                 <div className="hex-card p-4">
                   <h4 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C89B3C] flex items-center gap-1.5 mb-1.5">
-                    <Target className="w-3.5 h-3.5" /> Đánh giá thực hiện mục tiêu
+                    <Target className="w-3.5 h-3.5" /> {t.goalEvalTitle}
                   </h4>
                   <p className="text-xs text-[#E4DBC8] leading-relaxed">
                     {insight.goalExecution}
@@ -383,7 +375,7 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
               {insight.itemizationReview && (
                 <div className="hex-card p-4">
                   <h4 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C8AA6E] flex items-center gap-1.5 mb-1.5">
-                    <Award className="w-3.5 h-3.5" /> Đánh giá lên đồ
+                    <Award className="w-3.5 h-3.5" /> {t.itemEvalTitle}
                   </h4>
                   <p className="text-xs text-[#E4DBC8] leading-relaxed">
                     {insight.itemizationReview}
@@ -404,11 +396,10 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
               )}
             </div>
 
-            {/* Next Game Plan */}
             {insight.nextGamePlan.length > 0 && (
               <div className="rounded-[2px] bg-[#071C28]/80 border border-[#0AC8B9]/55 p-4">
                 <h4 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#CDFAFA] flex items-center gap-1.5 mb-2.5">
-                  <TrendingUp className="w-3.5 h-3.5 text-[#0AC8B9]" /> Kế hoạch ưu tiên cho trận sau
+                  <TrendingUp className="w-3.5 h-3.5 text-[#0AC8B9]" /> {t.nextGameTitle}
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                   {insight.nextGamePlan.map((step, i) => (
@@ -435,22 +426,21 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
         )}
       </section>
 
-      {/* 3. Tactical Goals Scorecard */}
       {summary.goals.length > 0 && (
         <section className="hex-panel p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-[#463714]/80">
             <h3 className="font-lol-display text-sm font-bold uppercase tracking-[0.09em] text-[#C8AA6E] flex items-center gap-2">
-              <Target className="w-4 h-4 text-[#C89B3C]" /> Tổng hợp mục tiêu chiến thuật
+              <Target className="w-4 h-4 text-[#C89B3C]" /> {t.goalsScorecardTitle}
             </h3>
             <div className="flex items-center gap-2 text-xs font-mono">
               <span className="px-2 py-0.5 rounded-[2px] bg-[#0E3629] text-[#6EE7B7] border border-[#2ED88B]/50">
-                Làm được: {summary.goalsCompleted}
+                {t.filterCompleted}: {summary.goalsCompleted}
               </span>
               <span className="px-2 py-0.5 rounded-[2px] bg-[#3B1016] text-[#FFD0D2] border border-[#D13639]/50">
-                Không đạt: {summary.goalsFailed}
+                {t.filterFailed}: {summary.goalsFailed}
               </span>
               <span className="px-2 py-0.5 rounded-[2px] bg-[#2A1F0B] text-[#F0E6D2] border border-[#C89B3C]/50">
-                Chưa làm: {summary.goalsPending}
+                {t.filterPending}: {summary.goalsPending}
               </span>
             </div>
           </div>
@@ -487,27 +477,27 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
         </section>
       )}
 
-      {/* 4. Full Match Scoreboard */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <MiniScoreboardColumn
-          title="Đội Xanh · Đồng minh (Allies)"
+          title={t.blueTeam}
           players={summary.allies}
           accent="text-[#CDFAFA]"
           headerCls="bg-gradient-to-r from-[#072B36] to-[#091428] border border-[#0AC8B9]/60"
+          champsUnit={t.champsCount}
         />
         <MiniScoreboardColumn
-          title="Đội Đỏ · Đối thủ (Enemies)"
+          title={t.redTeam}
           players={summary.enemies}
           accent="text-[#FFD0D2]"
           headerCls="bg-gradient-to-r from-[#360E15] to-[#091428] border border-[#D13639]/60"
+          champsUnit={t.champsCount}
         />
       </section>
 
-      {/* 5. Objectives, Minute Checkpoints & Events Chronology */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="hex-panel p-4 space-y-3">
           <h3 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C8AA6E] flex items-center gap-1.5">
-            <Flame className="w-3.5 h-3.5 text-[#C89B3C]" /> Mục tiêu lớn & Tiến trình từng phút
+            <Flame className="w-3.5 h-3.5 text-[#C89B3C]" /> {t.objectivesTimelineTitle}
           </h3>
 
           {summary.objectives.length > 0 && (
@@ -524,7 +514,7 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
             </div>
           )}
 
-          {summary.timeline.length > 0 ? (
+          {summary.timeline.length > 0 && (
             <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
               {summary.timeline.map((cp, idx) => (
                 <div
@@ -539,21 +529,15 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                 </div>
               ))}
             </div>
-          ) : (
-            <p className="text-xs text-[#A09B8C] italic">
-              Chưa có mốc tiến trình theo phút.
-            </p>
           )}
         </div>
 
         <div className="hex-panel p-4">
           <h3 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C8AA6E] mb-2.5">
-            Diễn biến trận đấu ({summary.events.length} sự kiện)
+            {t.eventsChronologyTitle} ({summary.events.length} {t.eventsUnit})
           </h3>
           {summary.events.length === 0 ? (
-            <p className="text-xs text-[#A09B8C] italic">
-              Không có sự kiện nào được ghi nhận.
-            </p>
+            <p className="text-xs text-[#A09B8C] italic">{t.noEventsYet}</p>
           ) : (
             <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
               {[...summary.events].reverse().map((ev) => (

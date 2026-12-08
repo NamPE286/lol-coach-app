@@ -1,4 +1,4 @@
-use crate::models::LolWindowInfo;
+use crate::models::{ItemSnapshot, LolWindowInfo};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
@@ -263,6 +263,87 @@ pub fn position_overlay_for_lol(
     apply_overlay_win32_style(overlay, locked, show);
 }
 
+/// Parses `locale:` from Riot YAML files while ignoring `default_locale:` and `available_locales:`.
+pub fn parse_riot_locale_yaml(content: &str) -> Option<&'static str> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("locale:") {
+            let clean = rest
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_lowercase();
+            if clean.starts_with("vi") {
+                return Some("vi");
+            }
+            if clean.starts_with("en") {
+                return Some("en");
+            }
+        }
+    }
+    None
+}
+
+pub fn extract_install_path_from_product_settings(content: &str) -> Option<PathBuf> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("product_install_full_path:") {
+            let clean = rest.trim().trim_matches('"').trim_matches('\'').trim();
+            if !clean.is_empty() {
+                return Some(PathBuf::from(clean));
+            }
+        }
+    }
+    None
+}
+
+pub fn detect_language_from_items(items: &[ItemSnapshot]) -> Option<&'static str> {
+    if items.is_empty() {
+        return None;
+    }
+    if items
+        .iter()
+        .any(|it| it.name.chars().any(|c| !c.is_ascii()))
+    {
+        return Some("vi");
+    }
+    if items.iter().any(|it| it.name.len() >= 4 && it.name.is_ascii()) {
+        return Some("en");
+    }
+    None
+}
+
+pub fn detect_lol_game_language() -> String {
+    let product_settings_path =
+        r"C:\ProgramData\Riot Games\Metadata\league_of_legends.live\league_of_legends.live.product_settings.yaml";
+    if let Ok(ps_content) = fs::read_to_string(product_settings_path) {
+        if let Some(install_dir) = extract_install_path_from_product_settings(&ps_content) {
+            let client_cfg = install_dir.join("Config").join("LeagueClientSettings.yaml");
+            if let Ok(cfg_text) = fs::read_to_string(client_cfg) {
+                if let Some(lang) = parse_riot_locale_yaml(&cfg_text) {
+                    return lang.to_string();
+                }
+            }
+        }
+        if let Some(lang) = parse_riot_locale_yaml(&ps_content) {
+            return lang.to_string();
+        }
+    }
+
+    for fallback in [
+        r"C:\Riot Games\League of Legends\Config\LeagueClientSettings.yaml",
+        r"D:\Riot Games\League of Legends\Config\LeagueClientSettings.yaml",
+    ] {
+        if let Ok(cfg_text) = fs::read_to_string(fallback) {
+            if let Some(lang) = parse_riot_locale_yaml(&cfg_text) {
+                return lang.to_string();
+            }
+        }
+    }
+
+    "en".to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,5 +391,38 @@ mod tests {
         assert_eq!(y2, 120 + 202);
         assert_eq!(w2, 500); // clamped max width
         assert_eq!(h2, 260); // clamped max height
+    }
+
+    #[test]
+    fn test_parse_riot_locale_yaml_ignores_default_locale() {
+        let yaml = r#"
+locale_data:
+    available_locales:
+    - "vi_VN"
+    default_locale: "vi_VN"
+product_install_full_path: "D:/Riot Games/League of Legends"
+settings:
+    locale: "en_US"
+"#;
+        assert_eq!(parse_riot_locale_yaml(yaml), Some("en"));
+        assert_eq!(
+            extract_install_path_from_product_settings(yaml),
+            Some(PathBuf::from("D:/Riot Games/League of Legends"))
+        );
+    }
+
+    #[test]
+    fn test_detect_language_from_items() {
+        let vi_items = vec![ItemSnapshot {
+            id: 1055,
+            name: "Kiếm Doran".into(),
+        }];
+        assert_eq!(detect_language_from_items(&vi_items), Some("vi"));
+
+        let en_items = vec![ItemSnapshot {
+            id: 6631,
+            name: "Stridebreaker".into(),
+        }];
+        assert_eq!(detect_language_from_items(&en_items), Some("en"));
     }
 }

@@ -1,9 +1,11 @@
 import React, { useState } from "react";
-import { X, Save } from "lucide-react";
+import { Globe, Save, X } from "lucide-react";
 import { TTS_VOICE_OPTIONS, type AppConfig } from "../types";
+import { getUiStrings } from "../i18n";
 
 interface SettingsModalProps {
   config: AppConfig;
+  detectedGameLanguage?: string;
   onSave: (cfg: AppConfig) => void;
   onClose: () => void;
 }
@@ -16,7 +18,7 @@ const AVAILABLE_MODELS = [
 ];
 
 const INSIGHT_MODELS = [
-  { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High · Khuyên dùng)" },
+  { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High · Recommended)" },
   { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)" },
   { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
   { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
@@ -27,17 +29,42 @@ const INSIGHT_MODELS = [
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   config,
+  detectedGameLanguage = "en",
   onSave,
   onClose,
 }) => {
   const [form, setForm] = useState<AppConfig>(config);
+  const t = getUiStrings(form.uiLanguage);
+
+  const detectedLabel =
+    detectedGameLanguage === "vi" ? "Tiếng Việt (vi_VN)" : "English (en_US)";
+
+  const filteredVoices = TTS_VOICE_OPTIONS.filter(
+    (v) => v.lang === (form.ttsLanguage === "en" ? "en" : "vi")
+  );
+
+  const handleChangeTtsLanguage = (nextLang: string) => {
+    const matching = TTS_VOICE_OPTIONS.filter((v) => v.lang === nextLang);
+    const currentStillMatches = matching.some(
+      (v) => v.id === form.ttsProvider
+    );
+    setForm({
+      ...form,
+      ttsLanguage: nextLang,
+      ttsProvider: currentStillMatches
+        ? form.ttsProvider
+        : nextLang === "en"
+        ? "edge_en_brian"
+        : "edge_vi_male",
+    });
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-lg hex-panel-gold overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 bg-[#050C17] border-b border-[#785A28]/70">
+      <div className="w-full max-w-xl hex-panel-gold overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-[#050C17] border-b border-[#785A28]/70 shrink-0">
           <h2 className="font-lol-display text-sm font-bold uppercase tracking-[0.12em] text-[#F0E6D2]">
-            Cài đặt Hextech Coach
+            {t.settingsTitle}
           </h2>
           <button
             onClick={onClose}
@@ -47,7 +74,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-xs">
+        <div className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+          {/* Language Settings Section */}
+          <div className="rounded-[2px] bg-[#061020] border border-[#C89B3C]/50 p-3.5 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C89B3C] flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5 text-[#0AC8B9]" /> {t.sectionLanguages}
+              </span>
+              <span className="text-[10px] font-mono text-[#CDFAFA] bg-[#071C28] border border-[#0AC8B9]/40 px-2 py-0.5 rounded-[2px]">
+                {t.detectedBadge} {detectedLabel}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
+                  {t.uiLangLabel}
+                </label>
+                <select
+                  value={form.uiLanguage || "vi"}
+                  onChange={(e) =>
+                    setForm({ ...form, uiLanguage: e.target.value })
+                  }
+                  className="hex-select w-full px-2.5 py-2"
+                >
+                  <option value="vi">Tiếng Việt</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
+                  {t.gameLangLabel}
+                </label>
+                <select
+                  value={form.gameLanguage || "auto"}
+                  onChange={(e) =>
+                    setForm({ ...form, gameLanguage: e.target.value })
+                  }
+                  className="hex-select w-full px-2.5 py-2"
+                >
+                  <option value="auto">
+                    {t.gameLangAuto} ({detectedGameLanguage.toUpperCase()})
+                  </option>
+                  <option value="en">English</option>
+                  <option value="vi">Tiếng Việt</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
+                  {t.ttsLangLabel}
+                </label>
+                <select
+                  value={form.ttsLanguage || "vi"}
+                  onChange={(e) => handleChangeTtsLanguage(e.target.value)}
+                  className="hex-select w-full px-2.5 py-2"
+                >
+                  <option value="vi">Tiếng Việt</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
           <div>
             <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
               In-Game Name
@@ -101,7 +191,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <div>
             <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-              Post-Match AI Insight Model (Trung bình cao)
+              Post-Match AI Insight Model
             </label>
             <select
               value={form.insightModel || "gemini-4-carbon-high"}
@@ -121,7 +211,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
               <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-                TTS Voice / Engine
+                {t.ttsVoiceLabel}
               </label>
               <select
                 value={form.ttsProvider || "edge_vi_male"}
@@ -130,7 +220,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 className="hex-select w-full px-3 py-2"
               >
-                {TTS_VOICE_OPTIONS.map((p) => (
+                {filteredVoices.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label}
                   </option>
@@ -139,7 +229,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
             <div>
               <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-                TTS Speed ({form.ttsRate >= 0 ? `+${form.ttsRate * 10}%` : `${form.ttsRate * 10}%`})
+                {t.ttsSpeedLabel} ({form.ttsRate >= 0 ? `+${form.ttsRate * 10}%` : `${form.ttsRate * 10}%`})
               </label>
               <input
                 type="range"
@@ -222,7 +312,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 className="accent-[#C89B3C]"
               />
-              Bật TTS (Không Bíp)
+              {t.enableTts}
             </label>
 
             <label className="flex items-center gap-2 text-[#F0E6D2] cursor-pointer">
@@ -234,7 +324,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 className="accent-[#C89B3C]"
               />
-              Minimap 1/4 + TAB Vision
+              {t.enableVision}
             </label>
 
             <label className="flex items-center gap-2 text-[#F0E6D2] cursor-pointer">
@@ -246,23 +336,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 className="accent-[#C89B3C]"
               />
-              Overlay trong game
+              {t.enableOverlay}
             </label>
           </div>
         </div>
 
-        <div className="flex justify-end gap-2 px-5 py-3 bg-[#050C17] border-t border-[#785A28]/70">
+        <div className="flex justify-end gap-2 px-5 py-3 bg-[#050C17] border-t border-[#785A28]/70 shrink-0">
           <button
             onClick={onClose}
             className="hex-btn px-3.5 py-1.5 text-xs uppercase tracking-wider"
           >
-            Hủy
+            {t.cancel}
           </button>
           <button
             onClick={() => onSave(form)}
             className="hex-btn-gold flex items-center gap-1.5 px-4 py-1.5 text-xs uppercase tracking-wider"
           >
-            <Save className="w-3.5 h-3.5" /> Lưu cài đặt
+            <Save className="w-3.5 h-3.5" /> {t.save}
           </button>
         </div>
       </div>

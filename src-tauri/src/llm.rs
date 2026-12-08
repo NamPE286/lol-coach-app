@@ -394,36 +394,72 @@ pub fn build_strat_prompt(
     tab: Option<&VisionInsight>,
     tab_age_secs: Option<u64>,
     active_goals: &[StratCall],
-    vietnamese_tts: bool,
+    ui_lang: &str,
+    game_lang: &str,
+    tts_lang: &str,
 ) -> String {
     let mut parts = Vec::new();
     if is_first_turn {
-        let tts_rule = if vietnamese_tts {
-            "6. TTS RULES (VIETNAMESE): Keep `tts` to 3-8 natural, punchy VIETNAMESE words for fast action/opportunity (keeping English champion/item names if used, e.g. \"Đẩy lính lấy giáp trụ\", \"Rừng địch ở bot, đánh top ngay\", \"Băng trụ Rumble được\"). \
-If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Xem tin nhắn coach\" while putting 1-3 ultra-short Vietnamese lines in `chat`."
+        let game_terms_rule = if game_lang.eq_ignore_ascii_case("vi") {
+            "1. Always write champion names as `Champ (InGameName)`. Keep ALL in-game League of Legends terms (items, abilities, summoner spells, objectives, shop Recommended tags) in VIETNAMESE matching the Vietnamese LoL client (e.g. Chùy Phản Kích, Giáp Thiên Nhiên, Tốc Biến, Rồng, Khuyên dùng -> Chống SMPT: Giáp Thiên Nhiên)."
         } else {
-            "6. TTS RULES: Keep `tts` to 2-6 punchy ENGLISH words for fast action/opportunity (e.g. \"Take plate then recall\", \"Jungle bot, fight top\", \"Dive Rumble now\"). \
-If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Check coach message\" while putting 1-3 ultra-short Vietnamese lines in `chat`."
+            "1. Always write champion names as `Champ (InGameName)`. Keep ALL in-game League of Legends terms (items, abilities, summoner spells, objectives, shop Recommended tags) in ENGLISH (e.g. Stridebreaker, Force of Nature, Flash, Dragon, Recommended -> Anti-AP (Magic Resist): Force of Nature)."
         };
-        parts.push(format!(
-            "You are NamPE15's ultra-fast League of Legends live coach for this entire match.\n\
-RULES:\n\
-1. Always write champion names as `Champ (InGameName)`. Keep all item names in ENGLISH.\n\
-2. NEVER repeat raw announcements LoL already displays/plays (NO \"Dragon spawned\", \"An enemy died\", \"Turret destroyed\", \"You leveled up\", or raw HP/gold readouts). ONLY output the NEXT tactical action/decision the game does NOT tell the player (e.g. \"Shove wave & take plate\", \"Rotate Dragon 4v3\", \"Back off bush & recall for Stridebreaker\").\n\
-3. Actively call out OPPORTUNITIES (dive/kill window, enemy jungler opposite side, free tower/plate, free Dragon/Baron, level 6/11/16 spike) AND dangers.\n\
-4. Reply STRICTLY as ONE raw JSON object (no markdown fences): \
-{{\"priority\":\"info|opportunity|warn|danger\",\"importance\":4,\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"is_macro\":false,\"request_tab\":false,\"goal_updates\":[{{\"id\":\"G1\",\"status\":\"completed|failed\",\"reason\":\"ngắn gọn\"}}]}}\n\
-5. SHOP RECOMMENDED DIRECTION (`build_hint`): Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop RECOMMENDED tab direction/tag + ENGLISH item name, e.g.:\n\
+
+        let shop_hint_rule = if game_lang.eq_ignore_ascii_case("vi") {
+            "5. SHOP RECOMMENDED DIRECTION (`build_hint`): Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop Khuyên dùng (Recommended) direction + VIETNAMESE item name, e.g.:\n\
+   - \"Khuyên dùng -> Chống SMPT (Kháng Phép): Giáp Thiên Nhiên\"\n\
+   - \"Khuyên dùng -> Vết Thương Sâu (Giảm Hồi Máu): Lời Nhắc Tử Vong / Giáp Gai\"\n\
+   - \"Khuyên dùng -> Xuyên Giáp: Rìu Đen / Nỏ Thần Dominik\"\n\
+   - \"Khuyên dùng -> Cơ động / Đẩy lính: Chùy Phản Kích / Giáp Liệt Sĩ\"\n\
+   Leave `build_hint`: \"\" if no item guidance is needed on this tick."
+        } else {
+            "5. SHOP RECOMMENDED DIRECTION (`build_hint`): Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop RECOMMENDED tab direction/tag + ENGLISH item name, e.g.:\n\
    - \"Recommended -> Anti-AP (Magic Resist): Force of Nature\"\n\
    - \"Recommended -> Anti-Healing: Mortal Reminder / Thornmail\"\n\
    - \"Recommended -> Anti-Armor: Black Cleaver / Lord Dominik's Regards\"\n\
    - \"Recommended -> Mobility / Waveclear: Stridebreaker / Dead Man's Plate\"\n\
    - \"Recommended -> Survivability / Anti-Burst: Sterak's Gage / Zhonya's Hourglass\"\n\
    - \"Recommended -> Crit / DPS: Phantom Dancer / Infinity Edge\"\n\
-   Leave `build_hint`: \"\" if no item guidance is needed on this tick.\n\
+   Leave `build_hint`: \"\" if no item guidance is needed on this tick."
+        };
+
+        let chat_lang = if ui_lang.eq_ignore_ascii_case("en") {
+            "ENGLISH"
+        } else {
+            "VIETNAMESE"
+        };
+
+        let tts_rule = if tts_lang.eq_ignore_ascii_case("vi") {
+            format!(
+                "6. TTS & CHAT RULES: Keep `tts` to 3-8 natural, punchy VIETNAMESE words for fast action/opportunity (e.g. \"Đẩy lính lấy giáp trụ\", \"Rừng địch ở bot, đánh top ngay\"). \
+Put 1-3 ultra-short {chat_lang} lines in `chat`. If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Xem tin nhắn coach\"."
+            )
+        } else {
+            format!(
+                "6. TTS & CHAT RULES: Keep `tts` to 2-6 punchy ENGLISH words for fast action/opportunity (e.g. \"Take plate then recall\", \"Jungle bot, fight top\", \"Dive Rumble now\"). \
+Put 1-3 ultra-short {chat_lang} lines in `chat`. If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Check coach message\"."
+            )
+        };
+
+        let goal_reason_lang = if ui_lang.eq_ignore_ascii_case("en") {
+            "concise English `reason`"
+        } else {
+            "concise Vietnamese `reason`"
+        };
+
+        parts.push(format!(
+            "You are NamPE15's ultra-fast League of Legends live coach for this entire match.\n\
+RULES:\n\
+{game_terms_rule}\n\
+2. NEVER repeat raw announcements LoL already displays/plays (NO \"Dragon spawned\", \"An enemy died\", \"Turret destroyed\", \"You leveled up\", or raw HP/gold readouts). ONLY output the NEXT tactical action/decision the game does NOT tell the player.\n\
+3. Actively call out OPPORTUNITIES (dive/kill window, enemy jungler opposite side, free tower/plate, free Dragon/Baron, level 6/11/16 spike) AND dangers.\n\
+4. Reply STRICTLY as ONE raw JSON object (no markdown fences): \
+{{\"priority\":\"info|opportunity|warn|danger\",\"importance\":4,\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"is_macro\":false,\"request_tab\":false,\"goal_updates\":[{{\"id\":\"G1\",\"status\":\"completed|failed\",\"reason\":\"...\"}}]}}\n\
+{shop_hint_rule}\n\
 {tts_rule}\n\
 7. TAB REQUEST RULE: The app passively captures TAB whenever the player presses TAB naturally. Set `request_tab`:true ONLY when TAB is NONE/stale (>60s) OR you genuinely lack critical scoreboard info (objective timers, bounties, summoner/ult CDs) needed to make a decision. Do NOT set `request_tab`:true if TAB info is recent (<30s) and sufficient.\n\
-8. OBJECTIVE TRACKING (`importance` & `goal_updates`): Every strat call is tracked as a tactical objective with `importance` 1-5 (5=khẩn cấp/sống còn, 4=cơ hội lớn/mục tiêu lớn, 3=quan trọng, 2=trung bình, 1=nhẹ). Review `ACTIVE_GOALS` against current state/events/minimap and emit `goal_updates` whenever a pending goal has clearly been achieved (\"completed\") or missed/expired/failed (\"failed\") with a concise Vietnamese `reason`. Leave `\"goal_updates\":[]` if unchanged."
+8. OBJECTIVE TRACKING (`importance` & `goal_updates`): Every strat call is tracked as a tactical objective with `importance` 1-5 (5=critical, 4=major opportunity, 3=important, 2=standard, 1=minor). Review `ACTIVE_GOALS` against current state/events/minimap and emit `goal_updates` whenever a pending goal has clearly been achieved (\"completed\") or missed/expired/failed (\"failed\") with a {goal_reason_lang}. Leave `\"goal_updates\":[]` if unchanged."
         ));
     }
 
@@ -666,7 +702,12 @@ pub fn extract_json_object(raw: &str) -> Option<String> {
     None
 }
 
-pub fn build_post_match_dossier_prompt(summary: &MatchSummary, vision_notes: &[String]) -> String {
+pub fn build_post_match_dossier_prompt(
+    summary: &MatchSummary,
+    vision_notes: &[String],
+    ui_lang: &str,
+    game_lang: &str,
+) -> String {
     let my_items_str = if summary.my_items.is_empty() {
         "None".to_string()
     } else {
@@ -789,14 +830,37 @@ pub fn build_post_match_dossier_prompt(summary: &MatchSummary, vision_notes: &[S
             .join("\n")
     };
 
-    format!(
-        "You are an expert League of Legends Challenger Analyst reviewing {} ({})'s completed match.\n\
-REQUIREMENTS:\n\
-1. Write ALL analysis in crisp, insightful VIETNAMESE.\n\
-2. Always refer to players as `Champ (InGameName)` and ALWAYS keep LoL item names in ENGLISH.\n\
-3. Reference real timestamps, KDA/CS/Gold milestones, team comps, objectives, and tactical goals from the dossier below.\n\
-4. Reply STRICTLY as ONE raw JSON object (no markdown fences) with this exact schema:\n\
-{{\n\
+    let is_en_ui = ui_lang.eq_ignore_ascii_case("en");
+    let prose_lang = if is_en_ui { "ENGLISH" } else { "VIETNAMESE" };
+    let term_rule = if game_lang.eq_ignore_ascii_case("vi") {
+        "Always refer to players as `Champ (InGameName)` and keep LoL item/ability/objective terms in VIETNAMESE matching the Vietnamese LoL client."
+    } else {
+        "Always refer to players as `Champ (InGameName)` and ALWAYS keep LoL item names in ENGLISH."
+    };
+    let schema_block = if is_en_ui {
+        format!(
+            "{{\n\
+  \"grade\": \"S|A+|A|B+|B|C|D\",\n\
+  \"headline\": \"1 sharp summary sentence about the match\",\n\
+  \"phases\": [\n\
+    {{\"phase\": \"Early Game (0-14m)\", \"rating\": \"Good|Solid|Needs Work\", \"summary\": \"...\"}},\n\
+    {{\"phase\": \"Mid Game (14-25m)\", \"rating\": \"Good|Solid|Needs Work\", \"summary\": \"...\"}},\n\
+    {{\"phase\": \"Late Game (25m+)\", \"rating\": \"Good|Solid|Needs Work\", \"summary\": \"...\"}}\n\
+  ],\n\
+  \"strengths\": [\"3 concrete strengths citing real match events\"],\n\
+  \"mistakes\": [\"3 key mistakes or turning points with timestamps\"],\n\
+  \"goalExecution\": \"Assessment of coach goal execution ({} completed / {} failed / {} pending)\",\n\
+  \"itemizationReview\": \"Assessment of final item build [{}] vs enemy comp\",\n\
+  \"nextGamePlan\": [\"2-3 concrete priorities for the next match\"]\n\
+}}",
+            summary.goals_completed,
+            summary.goals_failed,
+            summary.goals_pending,
+            my_items_str
+        )
+    } else {
+        format!(
+            "{{\n\
   \"grade\": \"S|A+|A|B+|B|C|D\",\n\
   \"headline\": \"1 câu tổng kết sắc sảo về trận đấu\",\n\
   \"phases\": [\n\
@@ -809,7 +873,22 @@ REQUIREMENTS:\n\
   \"goalExecution\": \"Đánh giá việc thực hiện mục tiêu coach ({} làm được / {} không đạt / {} chưa xong)\",\n\
   \"itemizationReview\": \"Đánh giá cách lên đồ cuối trận [{}] so với đội hình địch\",\n\
   \"nextGamePlan\": [\"2-3 hành động cụ thể ưu tiên cho trận sau\"]\n\
-}}\n\n\
+}}",
+            summary.goals_completed,
+            summary.goals_failed,
+            summary.goals_pending,
+            my_items_str
+        )
+    };
+
+    format!(
+        "You are an expert League of Legends Challenger Analyst reviewing {} ({})'s completed match.\n\
+REQUIREMENTS:\n\
+1. Write ALL analysis in crisp, insightful {prose_lang}.\n\
+2. {term_rule}\n\
+3. Reference real timestamps, KDA/CS/Gold milestones, team comps, objectives, and tactical goals from the dossier below.\n\
+4. Reply STRICTLY as ONE raw JSON object (no markdown fences) with this exact schema:\n\
+{schema_block}\n\n\
 === MATCH HEADER ===\n\
 Player: {} ({}) | Mode: {} | Duration: {}\n\
 Final Stats: KDA {} | {} CS ({:.1}/min) | Kill Participation {}% | Unspent Gold {}g\n\
@@ -824,10 +903,6 @@ Final Items: [{}]\n\n\
 Respond with ONE JSON object now.",
         summary.champion,
         summary.in_game_name,
-        summary.goals_completed,
-        summary.goals_failed,
-        summary.goals_pending,
-        my_items_str,
         summary.champion,
         summary.in_game_name,
         summary.game_mode,
@@ -905,9 +980,11 @@ pub async fn generate_post_match_insight(
     model: &str,
     summary: &MatchSummary,
     vision_notes: &[String],
+    ui_lang: &str,
+    game_lang: &str,
 ) -> Result<(Option<PostMatchInsight>, String, u64), String> {
     let started = Instant::now();
-    let prompt = build_post_match_dossier_prompt(summary, vision_notes);
+    let prompt = build_post_match_dossier_prompt(summary, vision_notes, ui_lang, game_lang);
 
     let mut cmd = Command::new("agy");
     cmd.arg("-p")

@@ -13,6 +13,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { TTS_VOICE_OPTIONS, type EngineStatus } from "../types";
+import { getUiStrings } from "../i18n";
 
 interface TopBarProps {
   status: EngineStatus;
@@ -21,6 +22,8 @@ interface TopBarProps {
   overlayVisible: boolean;
   overlayLocked: boolean;
   ttsProvider: string;
+  ttsLanguage: string;
+  uiLanguage: string;
   onStart: () => void;
   onStop: () => void;
   onRequestTab: () => void;
@@ -39,6 +42,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   overlayVisible,
   overlayLocked,
   ttsProvider,
+  ttsLanguage,
+  uiLanguage,
   onStart,
   onStop,
   onRequestTab,
@@ -49,26 +54,28 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTestTts,
   onOpenSettings,
 }) => {
+  const t = getUiStrings(uiLanguage);
+
   const phaseBadge = (() => {
     switch (status.phase) {
       case "in_game":
         return {
-          label: `TRONG TRẬN ${gameMode ? `· ${gameMode}` : ""}`,
+          label: `${t.phaseInGame} ${gameMode ? `· ${gameMode}` : ""}`,
           cls: "bg-[#0AC8B9]/15 text-[#CDFAFA] border-[#0AC8B9]/60",
         };
       case "waiting":
         return {
-          label: "TỰ ĐỘNG CHỜ TRẬN",
+          label: t.phaseWaiting,
           cls: "bg-[#C89B3C]/15 text-[#F0E6D2] border-[#C89B3C]/60",
         };
       case "ended":
         return {
-          label: "TRẬN ĐÃ KẾT THÚC",
+          label: t.phaseEnded,
           cls: "bg-[#1E2328] text-[#C8AA6E] border-[#785A28]",
         };
       default:
         return {
-          label: "ĐÃ TẠM DỪNG",
+          label: t.phaseIdle,
           cls: "bg-[#1E2328]/80 text-[#A09B8C] border-[#463714]",
         };
     }
@@ -84,13 +91,19 @@ export const TopBar: React.FC<TopBarProps> = ({
       ? "Windowed"
       : "";
 
+  const voiceOptions = TTS_VOICE_OPTIONS.filter(
+    (v) => v.lang === (ttsLanguage === "en" ? "en" : "vi")
+  );
+  const dropdownVoices =
+    voiceOptions.some((v) => v.id === ttsProvider)
+      ? voiceOptions
+      : TTS_VOICE_OPTIONS;
+
   return (
     <header className="relative flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-gradient-to-b from-[#0A162A] to-[#050C17] border-b border-[#785A28]/70 shadow-[0_4px_20px_rgba(0,0,0,0.65)]">
-      {/* Subtle Hextech gold top hairline */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-[#C89B3C]/70 to-transparent" />
 
       <div className="flex items-center gap-3">
-        {/* Ornate LoL Crest + Title */}
         <div className="flex items-center gap-3">
           <div className="relative w-9 h-9 flex items-center justify-center">
             <div className="w-7 h-7 rotate-45 rounded-[2px] bg-gradient-to-br from-[#C8AA6E] via-[#C89B3C] to-[#785A28] border border-[#F0E6D2]/80 shadow-[0_0_12px_rgba(200,155,60,0.35)] flex items-center justify-center">
@@ -125,7 +138,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {lolWin?.found && (
           <span
-            title="Cửa sổ LoL đang phát hiện & chế độ hiển thị"
             className={`px-2 py-1 rounded-[2px] font-mono text-[10px] border ${
               lolWin.windowMode === "fullscreen_exclusive"
                 ? "bg-[#3B1016] text-[#FFD0D2] border-[#D13639]"
@@ -150,7 +162,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
           {status.tabStatus === "waiting" && (
             <span className="px-2 py-0.5 rounded-[2px] bg-[#C89B3C]/20 text-[#F0E6D2] border border-[#C89B3C] animate-pulse font-bold text-[10px] tracking-wide uppercase">
-              CHỜ BẤM TAB...
+              {t.tabWaiting}
             </span>
           )}
         </div>
@@ -160,58 +172,48 @@ export const TopBar: React.FC<TopBarProps> = ({
         {!status.running ? (
           <button
             onClick={onStart}
-            title="Bật lại theo dõi tự động khi vào trận"
             className="hex-btn-play flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold uppercase"
           >
-            <Play className="w-3.5 h-3.5 fill-current" /> Bật Tự Động
+            <Play className="w-3.5 h-3.5 fill-current" /> {t.autoEnable}
           </button>
         ) : (
           <button
             onClick={onStop}
-            title="Auto-Coach đang bật (tự động coach khi vào trận). Bấm để tạm dừng."
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] bg-[#07262B] hover:bg-[#0B3B42] border border-[#0AC8B9]/70 text-[#CDFAFA] text-xs font-bold uppercase tracking-wider transition"
           >
-            <Pause className="w-3 h-3" /> Auto: Bật
+            <Pause className="w-3 h-3" /> {t.autoOn}
           </button>
         )}
 
         <button
           onClick={onRequestTab}
           disabled={!status.running}
-          title="Yêu cầu chụp bảng điểm TAB (5 giây)"
           className="hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
         >
-          <Monitor className="w-3.5 h-3.5 text-[#C89B3C]" /> Xin TAB
+          <Monitor className="w-3.5 h-3.5 text-[#C89B3C]" /> {t.askTab}
         </button>
 
         <button
           onClick={onTriggerStrat}
           disabled={!status.running}
-          title="Gọi chiến thuật ngay lập tức"
           className="hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
         >
-          <Zap className="w-3.5 h-3.5 text-[#0AC8B9]" /> Strat Ngay
+          <Zap className="w-3.5 h-3.5 text-[#0AC8B9]" /> {t.stratNow}
         </button>
 
         <button
           onClick={onToggleOverlayVisible}
-          title="Bật / tắt Overlay trong game (tự động căn theo cửa sổ LoL)"
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border text-xs font-medium transition ${
             overlayVisible
               ? "bg-[#C89B3C]/20 border-[#C89B3C] text-[#F0E6D2] shadow-[0_0_8px_rgba(200,155,60,0.25)]"
               : "hex-btn text-[#A09B8C]"
           }`}
         >
-          <Layers className="w-3.5 h-3.5 text-[#C8AA6E]" /> Overlay
+          <Layers className="w-3.5 h-3.5 text-[#C8AA6E]" /> {t.overlay}
         </button>
 
         <button
           onClick={onToggleOverlayLocked}
-          title={
-            overlayLocked
-              ? "Overlay đang khóa (xuyên chuột). Bấm để mở khóa và kéo vị trí."
-              : "Overlay đang mở khóa kéo thả. Bấm để khóa lại."
-          }
           className={`flex items-center gap-1 px-2 py-1.5 rounded-[2px] border text-xs font-medium transition ${
             overlayLocked
               ? "hex-btn text-[#A09B8C]"
@@ -226,12 +228,11 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
 
         <select
-          value={ttsProvider || "edge_vi_male"}
+          value={ttsProvider}
           onChange={(e) => onChangeTtsProvider(e.target.value)}
-          title="Đổi giọng đọc TTS"
           className="hex-select px-2 py-1.5 text-xs font-medium cursor-pointer"
         >
-          {TTS_VOICE_OPTIONS.map((v) => (
+          {dropdownVoices.map((v) => (
             <option key={v.id} value={v.id}>
               {v.shortLabel}
             </option>
@@ -240,7 +241,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           onClick={onTestTts}
-          title="Nghe thử giọng TTS hiện tại"
           className="hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
         >
           <Volume2 className="w-3.5 h-3.5 text-[#0AC8B9]" /> TTS
@@ -248,7 +248,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           onClick={onOpenSettings}
-          title="Cài đặt"
+          title={t.settingsTitle}
           className="hex-btn p-1.5 text-[#C8AA6E]"
         >
           <Settings className="w-4 h-4" />

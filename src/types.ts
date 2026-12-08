@@ -1,28 +1,57 @@
 export const TTS_VOICE_OPTIONS = [
   {
     id: "edge_vi_male",
+    lang: "vi",
     shortLabel: "Nam Minh (Bắc · Nam)",
     label: "Edge Neural VI — Nam Minh (Giọng Bắc · Nam, ~230ms)",
   },
   {
     id: "edge_vi_female",
+    lang: "vi",
     shortLabel: "Hoài My (Nam · Nữ)",
     label: "Edge Neural VI — Hoài My (Giọng Nam · Nữ, ~230ms)",
   },
   {
     id: "edge_multi_emma",
+    lang: "vi",
     shortLabel: "Emma (Đa ngôn ngữ · Nữ)",
-    label: "Edge Multilingual — Emma (Việt + Anh chuẩn · Nữ)",
+    label: "Edge Multilingual — Emma (VI + EN · Female)",
   },
   {
     id: "edge_multi_andrew",
+    lang: "vi",
     shortLabel: "Andrew (Đa ngôn ngữ · Nam)",
-    label: "Edge Multilingual — Andrew (Việt + Anh chuẩn · Nam)",
+    label: "Edge Multilingual — Andrew (VI + EN · Male)",
+  },
+  {
+    id: "edge_en_brian",
+    lang: "en",
+    shortLabel: "Brian (US · Male)",
+    label: "Edge Neural EN — Brian Multilingual (US · Male)",
+  },
+  {
+    id: "edge_en_ava",
+    lang: "en",
+    shortLabel: "Ava (US · Female)",
+    label: "Edge Neural EN — Ava Multilingual (US · Female)",
+  },
+  {
+    id: "edge_en_andrew",
+    lang: "en",
+    shortLabel: "Andrew (US · Male)",
+    label: "Edge Neural EN — Andrew Multilingual (US · Male)",
+  },
+  {
+    id: "edge_en_emma",
+    lang: "en",
+    shortLabel: "Emma (US · Female)",
+    label: "Edge Neural EN — Emma Multilingual (US · Female)",
   },
   {
     id: "sapi_en",
+    lang: "en",
     shortLabel: "SAPI5 (Offline · EN)",
-    label: "Windows SAPI5 Offline (Tiếng Anh, <50ms)",
+    label: "Windows SAPI5 Offline (English, <50ms)",
   },
 ] as const;
 
@@ -39,6 +68,9 @@ export interface AppConfig {
   overlayEnabled: boolean;
   ttsRate: number;
   ttsProvider: string;
+  uiLanguage: "vi" | "en" | string;
+  gameLanguage: "auto" | "en" | "vi" | string;
+  ttsLanguage: "vi" | "en" | string;
 }
 
 export interface ItemSnapshot {
@@ -216,6 +248,7 @@ export interface EngineStatus {
   lolWindow?: LolWindowInfo | null;
   overlayVisible: boolean;
   overlayLocked: boolean;
+  detectedGameLanguage: "en" | "vi" | string;
   lastError?: string | null;
 }
 

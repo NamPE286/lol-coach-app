@@ -27,6 +27,7 @@ enum TtsCommand {
     Speak { text: String, urgent: bool },
     SetRate(i32),
     SetProvider(String),
+    SetLanguage(String),
 }
 
 #[derive(Clone)]
@@ -34,24 +35,28 @@ pub struct TtsEngine {
     tx: mpsc::UnboundedSender<TtsCommand>,
     enabled: Arc<AtomicBool>,
     vietnamese_flag: Arc<AtomicBool>,
+    current_provider_is_sapi: Arc<AtomicBool>,
+    current_lang_is_vi: Arc<AtomicBool>,
 }
 
 pub fn voice_name_for_provider(provider: &str) -> Option<&'static str> {
     match provider {
         "edge_vi_male" => Some("Microsoft Server Speech Text to Speech Voice (vi-VN, NamMinhNeural)"),
         "edge_vi_female" => Some("Microsoft Server Speech Text to Speech Voice (vi-VN, HoaiMyNeural)"),
-        "edge_multi_emma" => {
+        "edge_multi_emma" | "edge_en_emma" => {
             Some("Microsoft Server Speech Text to Speech Voice (en-US, EmmaMultilingualNeural)")
         }
-        "edge_multi_andrew" => {
+        "edge_multi_andrew" | "edge_en_andrew" => {
             Some("Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)")
+        }
+        "edge_en_brian" => {
+            Some("Microsoft Server Speech Text to Speech Voice (en-US, BrianMultilingualNeural)")
+        }
+        "edge_en_ava" => {
+            Some("Microsoft Server Speech Text to Speech Voice (en-US, AvaMultilingualNeural)")
         }
         _ => None,
     }
-}
-
-pub fn provider_is_vietnamese(provider: &str) -> bool {
-    voice_name_for_provider(provider).is_some()
 }
 
 pub fn sanitize_for_ssml(text: &str) -> String {
@@ -77,6 +82,15 @@ const PREWARM_PHRASES_VI: &[&str] = &[
     "Máu yếu, biến về ngay",
     "Vào trận rồi",
     "Hết trận, xem tổng kết",
+];
+
+const PREWARM_PHRASES_EN: &[&str] = &[
+    "TAB for me",
+    "OK",
+    "Check coach message",
+    "Back off, recall now",
+    "Match started",
+    "Match ended, generating analysis",
 ];
 
 fn synthesize_edge_with_reconnect<T>(
@@ -107,12 +121,22 @@ where
 }
 
 impl TtsEngine {
-    pub fn new(enabled: bool, initial_rate: i32, initial_provider: String) -> Self {
+    pub fn new(
+        enabled: bool,
+        initial_rate: i32,
+        initial_provider: String,
+        initial_language: String,
+    ) -> Self {
         ensure_rustls_provider();
         let (tx, mut rx) = mpsc::unbounded_channel::<TtsCommand>();
         let enabled_flag = Arc::new(AtomicBool::new(enabled));
         let enabled_worker = enabled_flag.clone();
-        let vi_flag = Arc::new(AtomicBool::new(provider_is_vietnamese(&initial_provider)));
+
+        let is_sapi = voice_name_for_provider(&initial_provider).is_none();
+        let is_vi_lang = initial_language.eq_ignore_ascii_case("vi");
+        let vi_flag = Arc::new(AtomicBool::new(is_vi_lang && !is_sapi));
+        let sapi_flag = Arc::new(AtomicBool::new(is_sapi));
+        let lang_vi_flag = Arc::new(AtomicBool::new(is_vi_lang));
 
         std::thread::Builder::new()
             .name("tts-worker".to_string())
@@ -133,6 +157,7 @@ impl TtsEngine {
 
                 let mut current_rate = initial_rate;
                 let mut current_provider = initial_provider;
+                let mut current_language = initial_language;
                 let mut edge_client = None;
                 let mut mp3_cache: HashMap<(String, String, i32), Vec<u8>> = HashMap::new();
                 let mut prewarm_idx: usize = 0;
@@ -143,17 +168,23 @@ impl TtsEngine {
 
                 // Background pre-warm common phrases only while rx is empty
                 let try_prewarm_step = |provider: &str,
-                                            rate: i32,
-                                            idx: &mut usize,
-                                            edge_cli: &mut Option<_>,
-                                            cache: &mut HashMap<(String, String, i32), Vec<u8>>| {
+                                        lang: &str,
+                                        rate: i32,
+                                        idx: &mut usize,
+                                        edge_cli: &mut Option<_>,
+                                        cache: &mut HashMap<(String, String, i32), Vec<u8>>| {
                     let Some(vname) = voice_name_for_provider(provider) else {
                         return;
                     };
-                    if *idx >= PREWARM_PHRASES_VI.len() {
+                    let list = if lang.eq_ignore_ascii_case("vi") {
+                        PREWARM_PHRASES_VI
+                    } else {
+                        PREWARM_PHRASES_EN
+                    };
+                    if *idx >= list.len() {
                         return;
                     }
-                    let phrase = sanitize_for_ssml(PREWARM_PHRASES_VI[*idx]);
+                    let phrase = sanitize_for_ssml(list[*idx]);
                     *idx += 1;
                     let erate = edge_rate_from_ui_rate(rate);
                     let key = (vname.to_string(), phrase.clone(), erate);
@@ -186,6 +217,7 @@ impl TtsEngine {
                     {
                         try_prewarm_step(
                             &current_provider,
+                            &current_language,
                             current_rate,
                             &mut prewarm_idx,
                             &mut edge_client,
@@ -216,6 +248,12 @@ impl TtsEngine {
                                 prewarm_idx = 0;
                             }
                         }
+                        TtsCommand::SetLanguage(lang) => {
+                            if !lang.eq_ignore_ascii_case(&current_language) {
+                                current_language = lang;
+                                prewarm_idx = 0;
+                            }
+                        }
                         TtsCommand::Speak {
                             mut text,
                             mut urgent,
@@ -232,6 +270,12 @@ impl TtsEngine {
                                     TtsCommand::SetProvider(prov) => {
                                         if prov != current_provider {
                                             current_provider = prov;
+                                            prewarm_idx = 0;
+                                        }
+                                    }
+                                    TtsCommand::SetLanguage(lang) => {
+                                        if !lang.eq_ignore_ascii_case(&current_language) {
+                                            current_language = lang;
                                             prewarm_idx = 0;
                                         }
                                     }
@@ -355,7 +399,15 @@ impl TtsEngine {
             tx,
             enabled: enabled_flag,
             vietnamese_flag: vi_flag,
+            current_provider_is_sapi: sapi_flag,
+            current_lang_is_vi: lang_vi_flag,
         }
+    }
+
+    fn refresh_vietnamese_flag(&self) {
+        let vi = self.current_lang_is_vi.load(Ordering::Relaxed)
+            && !self.current_provider_is_sapi.load(Ordering::Relaxed);
+        self.vietnamese_flag.store(vi, Ordering::Relaxed);
     }
 
     /// Non-blocking async TTS dispatch (<1ms). Never uses beep sounds.
@@ -378,9 +430,21 @@ impl TtsEngine {
     }
 
     pub fn set_provider(&self, provider: String) {
-        self.vietnamese_flag
-            .store(provider_is_vietnamese(&provider), Ordering::Relaxed);
+        self.current_provider_is_sapi.store(
+            voice_name_for_provider(&provider).is_none(),
+            Ordering::Relaxed,
+        );
+        self.refresh_vietnamese_flag();
         let _ = self.tx.send(TtsCommand::SetProvider(provider));
+    }
+
+    pub fn set_language(&self, language: &str) {
+        self.current_lang_is_vi
+            .store(language.eq_ignore_ascii_case("vi"), Ordering::Relaxed);
+        self.refresh_vietnamese_flag();
+        let _ = self
+            .tx
+            .send(TtsCommand::SetLanguage(language.to_string()));
     }
 
     pub fn is_vietnamese(&self) -> bool {
@@ -395,11 +459,6 @@ mod tests {
     #[test]
     fn test_sanitize_and_voice_mapping() {
         assert_eq!(sanitize_for_ssml("  Đẩy <top> & lấy \"giáp\"\n"), "Đẩy top lấy giáp");
-        assert!(provider_is_vietnamese("edge_vi_female"));
-        assert!(provider_is_vietnamese("edge_vi_male"));
-        assert!(provider_is_vietnamese("edge_multi_emma"));
-        assert!(provider_is_vietnamese("edge_multi_andrew"));
-        assert!(!provider_is_vietnamese("sapi_en"));
         assert!(voice_name_for_provider("edge_vi_female")
             .unwrap()
             .contains("HoaiMyNeural"));
@@ -412,6 +471,12 @@ mod tests {
         assert!(voice_name_for_provider("edge_multi_andrew")
             .unwrap()
             .contains("AndrewMultilingualNeural"));
+        assert!(voice_name_for_provider("edge_en_brian")
+            .unwrap()
+            .contains("BrianMultilingualNeural"));
+        assert!(voice_name_for_provider("edge_en_ava")
+            .unwrap()
+            .contains("AvaMultilingualNeural"));
         assert!(voice_name_for_provider("sapi_en").is_none());
     }
 

@@ -44,6 +44,7 @@ async fn update_config(
     state.tts.set_enabled(config.tts_enabled);
     state.tts.set_rate(config.tts_rate);
     state.tts.set_provider(config.tts_provider.clone());
+    state.tts.set_language(&config.tts_language);
     if let Some(ref tt) = *state.tab_trigger.read().await {
         tt.set_vision_enabled(config.vision_enabled);
     }
@@ -77,6 +78,7 @@ async fn update_config(
         }
     }
     *state.config.write().await = config.clone();
+    let _ = app.emit("lol:config_updated", config.clone());
     Ok(config)
 }
 

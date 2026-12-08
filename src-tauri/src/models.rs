@@ -17,10 +17,32 @@ pub struct AppConfig {
     pub tts_rate: i32,
     #[serde(default = "default_tts_provider")]
     pub tts_provider: String,
+    #[serde(default = "default_ui_language")]
+    pub ui_language: String, // "vi" | "en"
+    #[serde(default = "default_game_language")]
+    pub game_language: String, // "auto" | "en" | "vi"
+    #[serde(default = "default_tts_language")]
+    pub tts_language: String, // "vi" | "en"
 }
 
 fn default_tts_provider() -> String {
     "edge_vi_male".to_string()
+}
+
+fn default_ui_language() -> String {
+    "vi".to_string()
+}
+
+fn default_game_language() -> String {
+    "auto".to_string()
+}
+
+fn default_tts_language() -> String {
+    "vi".to_string()
+}
+
+fn default_detected_game_lang() -> String {
+    "en".to_string()
 }
 
 fn default_insight_model() -> String {
@@ -42,6 +64,9 @@ impl Default for AppConfig {
             overlay_enabled: true,
             tts_rate: 2,
             tts_provider: default_tts_provider(),
+            ui_language: default_ui_language(),
+            game_language: default_game_language(),
+            tts_language: default_tts_language(),
         }
     }
 }
@@ -408,6 +433,8 @@ pub struct EngineStatus {
     pub lol_window: Option<LolWindowInfo>,
     pub overlay_visible: bool,
     pub overlay_locked: bool,
+    #[serde(default = "default_detected_game_lang")]
+    pub detected_game_language: String,
     pub last_error: Option<String>,
 }
 
@@ -423,6 +450,7 @@ impl Default for EngineStatus {
             lol_window: None,
             overlay_visible: false,
             overlay_locked: true,
+            detected_game_language: default_detected_game_lang(),
             last_error: None,
         }
     }

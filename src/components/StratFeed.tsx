@@ -13,10 +13,12 @@ import {
 } from "lucide-react";
 import type { StratCall } from "../types";
 import { BuildHintBadge } from "./ItemIcon";
+import { getUiStrings } from "../i18n";
 
 interface StratFeedProps {
   strats: StratCall[];
   conversationId?: string | null;
+  uiLanguage: string;
   onUpdateGoalStatus?: (
     id: string,
     status: "pending" | "completed" | "failed"
@@ -31,35 +33,37 @@ const STATUS_ORDER: Record<string, number> = {
   failed: 2,
 };
 
-const IMPORTANCE_LABELS: Record<number, { text: string; cls: string }> = {
-  5: {
-    text: "★5 KHẨN CẤP",
-    cls: "bg-[#3B1016] text-[#FFD0D2] border-[#D13639]",
-  },
-  4: {
-    text: "★4 CƠ HỘI",
-    cls: "bg-[#07262B] text-[#CDFAFA] border-[#0AC8B9]",
-  },
-  3: {
-    text: "★3 QUAN TRỌNG",
-    cls: "bg-[#2A1F0B] text-[#F0E6D2] border-[#C89B3C]",
-  },
-  2: {
-    text: "★2 THƯỜNG",
-    cls: "bg-[#091428] text-[#C8AA6E] border-[#785A28]",
-  },
-  1: {
-    text: "★1 NHẸ",
-    cls: "bg-[#010A13] text-[#A09B8C] border-[#463714]",
-  },
-};
-
 export const StratFeed: React.FC<StratFeedProps> = ({
   strats,
   conversationId,
+  uiLanguage,
   onUpdateGoalStatus,
 }) => {
   const [filter, setFilter] = useState<GoalFilter>("all");
+  const t = getUiStrings(uiLanguage);
+
+  const IMPORTANCE_LABELS: Record<number, { text: string; cls: string }> = {
+    5: {
+      text: t.imp5,
+      cls: "bg-[#3B1016] text-[#FFD0D2] border-[#D13639]",
+    },
+    4: {
+      text: t.imp4,
+      cls: "bg-[#07262B] text-[#CDFAFA] border-[#0AC8B9]",
+    },
+    3: {
+      text: t.imp3,
+      cls: "bg-[#2A1F0B] text-[#F0E6D2] border-[#C89B3C]",
+    },
+    2: {
+      text: t.imp2,
+      cls: "bg-[#091428] text-[#C8AA6E] border-[#785A28]",
+    },
+    1: {
+      text: t.imp1,
+      cls: "bg-[#010A13] text-[#A09B8C] border-[#463714]",
+    },
+  };
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -129,15 +133,15 @@ export const StratFeed: React.FC<StratFeedProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-[#463714]/80">
         <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="font-lol-display text-sm font-bold tracking-[0.09em] text-[#F0E6D2] uppercase flex items-center gap-1.5">
-            <Star className="w-4 h-4 text-[#C89B3C]" /> Mục tiêu chiến thuật
+            <Star className="w-4 h-4 text-[#C89B3C]" /> {t.goalsTitle}
           </h2>
           <div className="flex items-center gap-1 text-[11px]">
             {(
               [
-                { id: "all", label: `Tất cả (${counts.all})` },
-                { id: "pending", label: `Chưa làm (${counts.pending})` },
-                { id: "completed", label: `Làm được (${counts.completed})` },
-                { id: "failed", label: `Không đạt (${counts.failed})` },
+                { id: "all", label: `${t.filterAll} (${counts.all})` },
+                { id: "pending", label: `${t.filterPending} (${counts.pending})` },
+                { id: "completed", label: `${t.filterCompleted} (${counts.completed})` },
+                { id: "failed", label: `${t.filterFailed} (${counts.failed})` },
               ] as Array<{ id: GoalFilter; label: string }>
             ).map((tab) => (
               <button
@@ -167,7 +171,7 @@ export const StratFeed: React.FC<StratFeedProps> = ({
       <div className="space-y-2.5 overflow-y-auto pr-1 flex-1">
         {sortedStrats.length === 0 ? (
           <div className="py-12 text-center text-[#A09B8C] text-sm">
-            Các mục tiêu chiến thuật (tự động sắp xếp theo độ quan trọng) sẽ xuất hiện khi trận đấu bắt đầu.
+            {t.goalsEmpty}
           </div>
         ) : (
           sortedStrats.map((s) => {
@@ -198,15 +202,15 @@ export const StratFeed: React.FC<StratFeedProps> = ({
 
                     {status === "completed" ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] text-[10px] font-bold bg-[#0E3629] text-[#6EE7B7] border border-[#2ED88B]/60">
-                        <CheckCircle2 className="w-3 h-3" /> LÀM ĐƯỢC
+                        <CheckCircle2 className="w-3 h-3" /> {t.statusCompleted}
                       </span>
                     ) : status === "failed" ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] text-[10px] font-bold bg-[#3B1016] text-[#FFD0D2] border border-[#D13639]/60">
-                        <XCircle className="w-3 h-3" /> KHÔNG ĐẠT
+                        <XCircle className="w-3 h-3" /> {t.statusFailed}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] text-[10px] font-bold bg-[#2A1F0B] text-[#F0E6D2] border border-[#C89B3C]/70">
-                        <Clock className="w-3 h-3 text-[#C89B3C]" /> CHƯA LÀM
+                        <Clock className="w-3 h-3 text-[#C89B3C]" /> {t.statusPending}
                       </span>
                     )}
 
@@ -226,7 +230,6 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                         {status !== "completed" && (
                           <button
                             onClick={() => onUpdateGoalStatus(s.id, "completed")}
-                            title="Đánh dấu Làm được"
                             className="p-1 rounded-[2px] bg-[#0E3629] hover:bg-[#16523F] text-[#6EE7B7] border border-[#2ED88B]/50"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -235,7 +238,6 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                         {status !== "failed" && (
                           <button
                             onClick={() => onUpdateGoalStatus(s.id, "failed")}
-                            title="Đánh dấu Không đạt"
                             className="p-1 rounded-[2px] bg-[#3B1016] hover:bg-[#541720] text-[#FFD0D2] border border-[#D13639]/50"
                           >
                             <XCircle className="w-3.5 h-3.5" />
@@ -244,7 +246,6 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                         {status !== "pending" && (
                           <button
                             onClick={() => onUpdateGoalStatus(s.id, "pending")}
-                            title="Đặt lại Chưa làm"
                             className="hex-btn p-1 text-[#A09B8C] hover:text-[#F0E6D2]"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
@@ -267,7 +268,7 @@ export const StratFeed: React.FC<StratFeedProps> = ({
 
                 {s.statusReason && (
                   <p className="mt-1 text-[11px] italic text-[#C8AA6E]">
-                    Kết quả: {s.statusReason}
+                    {t.resultLabel} {s.statusReason}
                   </p>
                 )}
 

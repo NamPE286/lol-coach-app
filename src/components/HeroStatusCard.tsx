@@ -3,11 +3,13 @@ import { Coins, Heart, Eye, RefreshCw } from "lucide-react";
 import type { MatchSnapshot, VisionInsight } from "../types";
 import { BuildHintBadge, ItemIconRow } from "./ItemIcon";
 import { ChampionAvatar } from "./ChampionAvatar";
+import { getUiStrings } from "../i18n";
 
 interface HeroStatusCardProps {
   snapshot: MatchSnapshot | null;
   lastMinimap: VisionInsight | null;
   latestBuildHint?: string | null;
+  uiLanguage: string;
   onTestMinimap: () => void;
 }
 
@@ -15,8 +17,10 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
   snapshot,
   lastMinimap,
   latestBuildHint,
+  uiLanguage,
   onTestMinimap,
 }) => {
+  const t = getUiStrings(uiLanguage);
   const me = snapshot?.me;
   const hpPct = snapshot?.hpPct ?? 0;
   const hpBarColor =
@@ -28,7 +32,6 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-      {/* Left 2 cols: Authentic LoL HUD Champion & Inventory Panel */}
       <div className="lg:col-span-2 hex-panel-gold p-4 flex flex-col justify-between">
         {me ? (
           <>
@@ -53,7 +56,7 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
                     </span>
                     {me.isDead && (
                       <span className="px-2 py-0.5 rounded-[2px] text-[10px] font-bold bg-[#3B1016] text-[#FFD0D2] border border-[#D13639]">
-                        HỒI SINH {me.respawnSecs}s
+                        {t.respawn} {me.respawnSecs}s
                       </span>
                     )}
                   </div>
@@ -79,11 +82,10 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
               </div>
             </div>
 
-            {/* Segmented LoL HUD HP Bar */}
             <div className="mt-3.5">
               <div className="flex items-center justify-between text-[11px] mb-1">
                 <span className="flex items-center gap-1 font-semibold uppercase tracking-wider text-[#A09B8C]">
-                  <Heart className="w-3.5 h-3.5 text-[#2ED88B]" /> Sinh lực
+                  <Heart className="w-3.5 h-3.5 text-[#2ED88B]" /> {t.health}
                 </span>
                 <span className="font-mono text-[#F0E6D2]">
                   {snapshot?.currentHp ?? 0} / {snapshot?.maxHp ?? 0} ({hpPct}%)
@@ -98,14 +100,13 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
               </div>
             </div>
 
-            {/* 6-slot Hextech Inventory + Ward */}
             <div className="mt-3">
               <ItemIconRow
                 items={me.items}
                 size="md"
                 slots={6}
                 showNames
-                emptyText="Chưa mua trang bị"
+                emptyText={t.noItemsYet}
               />
             </div>
 
@@ -118,7 +119,7 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
         ) : (
           <div className="py-7 text-center">
             <p className="font-lol-display text-sm font-bold uppercase tracking-widest text-[#C8AA6E]">
-              Đang chờ kết nối Summoner's Rift
+              {t.waitingApi}
             </p>
             <p className="mt-1 text-xs text-[#A09B8C]">
               Live Client Data API (
@@ -128,17 +129,16 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
         )}
       </div>
 
-      {/* Right col: 1/4 Bottom-Right Minimap Radar & Positions */}
       <div className="hex-panel p-3 flex flex-col justify-between">
         <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-[#463714]/80">
           <span className="font-lol-display flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#C8AA6E]">
-            <Eye className="w-3.5 h-3.5 text-[#0AC8B9]" /> Minimap 1/4 Radar
+            <Eye className="w-3.5 h-3.5 text-[#0AC8B9]" /> {t.minimapTitle}
           </span>
           <button
             onClick={onTestMinimap}
             className="hex-btn flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5"
           >
-            <RefreshCw className="w-3 h-3 text-[#C8AA6E]" /> Chụp
+            <RefreshCw className="w-3 h-3 text-[#C8AA6E]" /> {t.snapBtn}
           </button>
         </div>
 
@@ -177,7 +177,7 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
               </div>
             ) : (
               <p className="text-[11px] text-[#E4DBC8] line-clamp-2 leading-snug">
-                {lastMinimap.summary || lastMinimap.waveState || "Minimap đang theo dõi"}
+                {lastMinimap.summary || lastMinimap.waveState || "Minimap"}
               </p>
             )}
             <div className="flex items-center justify-between text-[10px] text-[#A09B8C] font-mono">
@@ -187,7 +187,7 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
           </div>
         ) : (
           <div className="h-28 rounded-[2px] border border-dashed border-[#463714] bg-[#010A13]/60 flex items-center justify-center text-xs text-[#A09B8C] text-center px-3">
-            Ảnh 1/4 góc dưới phải sẽ hiển thị khi vào trận hoặc bấm Chụp
+            {t.minimapEmpty}
           </div>
         )}
       </div>

@@ -10,8 +10,9 @@ import {
   Shield,
   Sparkles,
 } from "lucide-react";
-import type { EngineStatus, StratCall, UiBootstrapState } from "../types";
+import type { AppConfig, EngineStatus, StratCall, UiBootstrapState } from "../types";
 import { BuildHintBadge } from "./ItemIcon";
+import { getUiStrings } from "../i18n";
 
 function pickTopObjective(list: StratCall[]): StratCall | null {
   if (!list || list.length === 0) return null;
@@ -31,6 +32,7 @@ export const OverlayView: React.FC = () => {
   const [phase, setPhase] = useState<string>("waiting");
   const [overlayLocked, setOverlayLocked] = useState<boolean>(true);
   const [windowMode, setWindowMode] = useState<string>("unknown");
+  const [uiLang, setUiLang] = useState<string>("vi");
 
   useEffect(() => {
     let hideTimer: number | undefined;
@@ -53,6 +55,7 @@ export const OverlayView: React.FC = () => {
         setTabStatus(boot.status.tabStatus);
         setPhase(boot.status.phase);
         setOverlayLocked(boot.status.overlayLocked);
+        setUiLang(boot.config.uiLanguage || "vi");
         if (boot.status.lolWindow?.found) {
           setWindowMode(boot.status.lolWindow.windowMode);
         }
@@ -62,6 +65,10 @@ export const OverlayView: React.FC = () => {
       .catch(() => {});
 
     const unlisteners: Array<() => void> = [];
+
+    listen<AppConfig>("lol:config_updated", (e) => {
+      setUiLang(e.payload.uiLanguage || "vi");
+    }).then((u) => unlisteners.push(u));
 
     listen<EngineStatus>("lol:engine_status", (e) => {
       setTabStatus(e.payload.tabStatus);
@@ -86,6 +93,8 @@ export const OverlayView: React.FC = () => {
       unlisteners.forEach((u) => u());
     };
   }, []);
+
+  const t = getUiStrings(uiLang);
 
   const styleFor = (priority: string) => {
     switch (priority) {
@@ -132,7 +141,7 @@ export const OverlayView: React.FC = () => {
           data-tauri-drag-region
           className="inline-flex items-center gap-1.5 self-start px-2.5 py-1 rounded-[2px] bg-[#010A13]/95 border border-[#C89B3C] text-[#F0E6D2] font-lol-display font-bold uppercase tracking-wider text-[10px]"
         >
-          <Move className="w-3 h-3 text-[#C89B3C]" /> KÉO ĐỂ ĐẶT VỊ TRÍ · Bấm Khóa khi xong
+          <Move className="w-3 h-3 text-[#C89B3C]" /> {t.dragToMove}
         </div>
       )}
 
@@ -141,7 +150,7 @@ export const OverlayView: React.FC = () => {
           data-tauri-drag-region
           className="inline-flex items-center gap-2 self-start px-3 py-1 rounded-[2px] bg-[#010A13]/95 border border-[#C89B3C] text-[#F0E6D2] font-lol-display font-bold tracking-wider uppercase text-xs shadow-[0_0_14px_rgba(200,155,60,0.45)] animate-pulse"
         >
-          <Keyboard className="w-3.5 h-3.5 text-[#C89B3C]" /> BẤM TAB GIÙM COACH (5s)
+          <Keyboard className="w-3.5 h-3.5 text-[#C89B3C]" /> {t.pressTabOverlay}
         </div>
       )}
 
@@ -171,7 +180,7 @@ export const OverlayView: React.FC = () => {
             </div>
             {activeStrat.isMacro && (
               <span className="text-[10px] font-mono text-[#0AC8B9] uppercase tracking-wider">
-                MÀN HÌNH 2
+                SCREEN 2
               </span>
             )}
           </div>
@@ -193,13 +202,11 @@ export const OverlayView: React.FC = () => {
         >
           <Shield className="w-3.5 h-3.5 text-[#0AC8B9] shrink-0" />
           <span className="font-lol-display font-bold uppercase tracking-wider text-[#C8AA6E]">
-            {phase === "in_game"
-              ? "LC · ĐANG THEO DÕI TRẬN"
-              : "LC OVERLAY SẴN SÀNG"}
+            {phase === "in_game" ? t.overlayWatching : t.overlayReady}
           </span>
           {windowMode === "fullscreen_exclusive" && (
             <span className="text-[#FFD0D2] font-mono text-[10px]">
-              · Chuyển LoL sang Borderless
+              · {t.switchBorderlessShort}
             </span>
           )}
         </div>

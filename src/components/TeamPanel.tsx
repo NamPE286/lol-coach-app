@@ -2,10 +2,12 @@ import React from "react";
 import type { PlayerSnapshot } from "../types";
 import { ItemIconRow } from "./ItemIcon";
 import { ChampionAvatar } from "./ChampionAvatar";
+import { getUiStrings } from "../i18n";
 
 interface TeamPanelProps {
   allies: PlayerSnapshot[];
   enemies: PlayerSnapshot[];
+  uiLanguage: string;
 }
 
 const RosterList: React.FC<{
@@ -13,7 +15,18 @@ const RosterList: React.FC<{
   players: PlayerSnapshot[];
   accent: string;
   headerCls: string;
-}> = ({ title, players, accent, headerCls }) => (
+  champsUnit: string;
+  emptyText: string;
+  noItemsText: string;
+}> = ({
+  title,
+  players,
+  accent,
+  headerCls,
+  champsUnit,
+  emptyText,
+  noItemsText,
+}) => (
   <div className="hex-panel p-4 flex flex-col min-h-0">
     <div
       className={`flex items-center justify-between px-3.5 py-2 rounded-[2px] mb-3 ${headerCls}`}
@@ -24,13 +37,13 @@ const RosterList: React.FC<{
         {title}
       </h3>
       <span className="text-[11px] font-mono text-[#F0E6D2]">
-        {players.length} tướng
+        {players.length} {champsUnit}
       </span>
     </div>
 
     {players.length === 0 ? (
       <div className="py-12 text-center text-xs text-[#A09B8C] italic">
-        Chưa có dữ liệu trận đấu (Live Client API 127.0.0.1:2999)
+        {emptyText}
       </div>
     ) : (
       <div className="space-y-2.5 overflow-y-auto pr-1">
@@ -85,7 +98,7 @@ const RosterList: React.FC<{
                   size="md"
                   slots={6}
                   showNames
-                  emptyText="Chưa có trang bị"
+                  emptyText={noItemsText}
                 />
               </div>
             </div>
@@ -96,20 +109,31 @@ const RosterList: React.FC<{
   </div>
 );
 
-export const TeamPanel: React.FC<TeamPanelProps> = ({ allies, enemies }) => {
+export const TeamPanel: React.FC<TeamPanelProps> = ({
+  allies,
+  enemies,
+  uiLanguage,
+}) => {
+  const t = getUiStrings(uiLanguage);
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 h-full min-h-0">
       <RosterList
-        title="Đội Xanh · Đồng minh (Allies)"
+        title={t.blueTeam}
         players={allies}
         accent="text-[#CDFAFA]"
         headerCls="bg-gradient-to-r from-[#072B36] to-[#091428] border border-[#0AC8B9]/60"
+        champsUnit={t.champsCount}
+        emptyText={t.noMatchData}
+        noItemsText={t.noItemsYet}
       />
       <RosterList
-        title="Đội Đỏ · Đối thủ (Enemies)"
+        title={t.redTeam}
         players={enemies}
         accent="text-[#FFD0D2]"
         headerCls="bg-gradient-to-r from-[#360E15] to-[#091428] border border-[#D13639]/60"
+        champsUnit={t.champsCount}
+        emptyText={t.noMatchData}
+        noItemsText={t.noItemsYet}
       />
     </div>
   );
