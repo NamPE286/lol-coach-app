@@ -1,0 +1,553 @@
+use crate::models::{MatchSnapshot, TrackedEvent, VisionInsight};
+use chrono::Local;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use uuid::Uuid;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct StratLlmPayload {
+    #[serde(default = "default_priority")]
+    pub priority: String,
+    #[serde(default)]
+    pub tts: String,
+    #[serde(default)]
+    pub chat: String,
+    #[serde(default)]
+    pub is_macro: bool,
+    #[serde(default)]
+    pub request_tab: bool,
+}
+
+fn default_priority() -> String {
+    "info".to_string()
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+struct RawVisionJson {
+    #[serde(default)]
+    visible_enemies: Vec<String>,
+    #[serde(default)]
+    missing_enemies: Vec<String>,
+    #[serde(default)]
+    wave_state: String,
+    #[serde(default)]
+    opportunity: String,
+    #[serde(default)]
+    danger: String,
+    #[serde(default)]
+    objective_timers: String,
+    #[serde(default)]
+    summary: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct StreamUserMsg<'a> {
+    event: &'a str,
+    message: StreamMsgBody<'a>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct StreamMsgBody<'a> {
+    content: &'a str,
+}
+
+/// Persistent single-conversation Antigravity CLI process per LoL match.
+/// Reuses the warmed-up process via `--input-format stream-json --output-format stream-json`.
+pub struct MatchConversation {
+    model: String,
+    conversation_id: Option<String>,
+    child: Child,
+    stdin: ChildStdin,
+    stdout_lines: tokio::io::Lines<BufReader<ChildStdout>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AgyTurnOutput {
+    pub conversation_id: Option<String>,
+    pub response: String,
+    pub latency_ms: u64,
+}
+
+impl MatchConversation {
+    pub async fn spawn(model: &str, resume_id: Option<&str>) -> Result<Self, String> {
+        let mut cmd = Command::new("agy");
+        cmd.arg("--input-format")
+            .arg("stream-json")
+            .arg("--output-format")
+            .arg("stream-json")
+            .arg("--model")
+            .arg(model)
+            .arg("--effort")
+            .arg("low")
+            .arg("--disable-slash-commands")
+            .arg("--dangerously-skip-permissions");
+
+        if let Some(cid) = resume_id {
+            cmd.arg("--conversation").arg(cid);
+        }
+
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to spawn agy headless session: {e}"))?;
+
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "Failed to open agy stdin".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "Failed to open agy stdout".to_string())?;
+
+        let mut lines = BufReader::new(stdout).lines();
+        let mut init_cid = resume_id.map(str::to_string);
+
+        // Read the initial `init` event (non-blocking with short timeout; if delayed, send_turn catches it)
+        if let Ok(Ok(Some(first_line))) =
+            tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await
+        {
+            if let Ok(v) = serde_json::from_str::<Value>(&first_line) {
+                if v.get("event").and_then(|e| e.as_str()) == Some("init") {
+                    if let Some(cid) = v.get("conversation_id").and_then(|c| c.as_str()) {
+                        init_cid = Some(cid.to_string());
+                    }
+                }
+            }
+        }
+
+        Ok(Self {
+            model: model.to_string(),
+            conversation_id: init_cid,
+            child,
+            stdin,
+            stdout_lines: lines,
+        })
+    }
+
+    pub fn conversation_id(&self) -> Option<String> {
+        self.conversation_id.clone()
+    }
+
+    pub async fn send_turn(&mut self, prompt: &str) -> Result<AgyTurnOutput, String> {
+        let started = Instant::now();
+        let payload = StreamUserMsg {
+            event: "user",
+            message: StreamMsgBody { content: prompt },
+        };
+        let mut line = serde_json::to_string(&payload)
+            .map_err(|e| format!("Serialize stream-json prompt failed: {e}"))?;
+        line.push('\n');
+
+        self.stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| format!("Write to agy stdin failed: {e}"))?;
+        self.stdin
+            .flush()
+            .await
+            .map_err(|e| format!("Flush agy stdin failed: {e}"))?;
+
+        let read_fut = async {
+            while let Some(raw_line) = self
+                .stdout_lines
+                .next_line()
+                .await
+                .map_err(|e| format!("Read agy stdout failed: {e}"))?
+            {
+                let trimmed = raw_line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+                    continue;
+                };
+                match v.get("event").and_then(|e| e.as_str()) {
+                    Some("init") => {
+                        if let Some(cid) = v.get("conversation_id").and_then(|c| c.as_str()) {
+                            self.conversation_id = Some(cid.to_string());
+                        }
+                    }
+                    Some("result") => {
+                        let res = v.get("result").unwrap_or(&Value::Null);
+                        if let Some(cid) = res.get("conversation_id").and_then(|c| c.as_str()) {
+                            if !cid.is_empty() {
+                                self.conversation_id = Some(cid.to_string());
+                            }
+                        }
+                        let status = res.get("status").and_then(|s| s.as_str()).unwrap_or("");
+                        if status != "SUCCESS" {
+                            let err = res
+                                .get("error")
+                                .and_then(|e| e.as_str())
+                                .unwrap_or("agy turn failed");
+                            return Err(err.to_string());
+                        }
+                        let response = res
+                            .get("response")
+                            .and_then(|r| r.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        return Ok(AgyTurnOutput {
+                            conversation_id: self.conversation_id.clone(),
+                            response,
+                            latency_ms: started.elapsed().as_millis() as u64,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            Err("agy stdout closed unexpectedly".to_string())
+        };
+
+        tokio::time::timeout(Duration::from_secs(30), read_fut)
+            .await
+            .map_err(|_| "agy turn timed out (30s)".to_string())?
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    pub async fn close(mut self) {
+        drop(self.stdin);
+        let _ = self.child.kill().await;
+    }
+}
+
+/// Stateless vision extraction via fast model (`agy -p ... --output-format json`).
+/// Does NOT share long match conversation context.
+pub async fn analyze_vision_stateless(
+    model: &str,
+    kind: &str,
+    image_path: &Path,
+    preview_b64: Option<String>,
+    game_time: &str,
+    context_summary: &str,
+) -> Result<VisionInsight, String> {
+    let started = Instant::now();
+    let img_str = image_path.to_string_lossy().to_string();
+    let dir_str = image_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_string_lossy()
+        .to_string();
+
+    let prompt = if kind == "minimap" {
+        format!(
+            "Read the image file `{img_str}` (bottom-right 1/4 of screen showing LoL minimap & HUD). \
+Context: {context_summary}. \
+Extract ONLY facts NOT in the LoL API and reply strictly with ONE JSON object (no markdown): \
+{{\"visible_enemies\":[\"Champ (lane/area)\"],\"missing_enemies\":[\"Champ\"],\"wave_state\":\"short wave/lane push note\",\"opportunity\":\"dive/gank/free tower/objective or none\",\"danger\":\"gank/flank/low HP threat or none\",\"summary\":\"1 short line\"}}."
+        )
+    } else {
+        format!(
+            "Read the image file `{img_str}` (LoL scoreboard TAB screen). \
+Context: {context_summary}. \
+Extract scoreboard facts NOT in the API (objective spawn timers, enemy bounties, summoner/ult CDs) and reply strictly with ONE JSON object (no markdown): \
+{{\"objective_timers\":\"Dragon/Grubs/Herald/Baron timers\",\"opportunity\":\"bounty/free objective/weak enemy or none\",\"danger\":\"fed threat/missing/summoner advantage or none\",\"summary\":\"1 short line\"}}."
+        )
+    };
+
+    let mut cmd = Command::new("agy");
+    cmd.arg("-p")
+        .arg(&prompt)
+        .arg("--model")
+        .arg(model)
+        .arg("--effort")
+        .arg("low")
+        .arg("--output-format")
+        .arg("json")
+        .arg("--disable-slash-commands")
+        .arg("--dangerously-skip-permissions")
+        .arg("--add-dir")
+        .arg(&dir_str)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = tokio::time::timeout(Duration::from_secs(20), cmd.output())
+        .await
+        .map_err(|_| "Vision agy call timed out (20s)".to_string())?
+        .map_err(|e| format!("Failed to run vision agy: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Vision agy exited {}: {}", output.status, stderr));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: Value = serde_json::from_str(stdout.trim())
+        .map_err(|e| format!("Parse vision agy JSON failed: {e}"))?;
+
+    if envelope.get("status").and_then(|s| s.as_str()) != Some("SUCCESS") {
+        let err = envelope
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("vision failed");
+        return Err(err.to_string());
+    }
+
+    let raw_resp = envelope
+        .get("response")
+        .and_then(|r| r.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let parsed = extract_json_object(&raw_resp)
+        .and_then(|j| serde_json::from_str::<RawVisionJson>(&j).ok())
+        .unwrap_or_else(|| RawVisionJson {
+            summary: raw_resp.trim().chars().take(160).collect(),
+            ..Default::default()
+        });
+
+    Ok(VisionInsight {
+        id: Uuid::new_v4().to_string(),
+        kind: kind.to_string(),
+        game_time: game_time.to_string(),
+        timestamp: Local::now().format("%H:%M:%S").to_string(),
+        visible_enemies: parsed.visible_enemies,
+        missing_enemies: parsed.missing_enemies,
+        wave_state: parsed.wave_state,
+        opportunity: parsed.opportunity,
+        danger: parsed.danger,
+        objective_timers: parsed.objective_timers,
+        summary: if parsed.summary.is_empty() {
+            raw_resp.trim().chars().take(140).collect()
+        } else {
+            parsed.summary
+        },
+        latency_ms: started.elapsed().as_millis() as u64,
+        preview_b64,
+    })
+}
+
+pub fn build_strat_prompt(
+    is_first_turn: bool,
+    trigger: &str,
+    snap: &MatchSnapshot,
+    events: &[TrackedEvent],
+    minimap: Option<&VisionInsight>,
+    tab: Option<&VisionInsight>,
+) -> String {
+    let mut parts = Vec::new();
+    if is_first_turn {
+        parts.push(
+            "You are NamPE15's ultra-fast League of Legends live coach for this entire match.\n\
+RULES:\n\
+1. Always write champion names as `Champ (InGameName)`. Keep all item names in ENGLISH.\n\
+2. Actively call out OPPORTUNITIES (dive/kill window, enemy jungler opposite side, free tower/plate, free Dragon/Baron, level 6/11/16 spike) AND dangers.\n\
+3. Reply STRICTLY as ONE raw JSON object (no markdown fences): \
+{\"priority\":\"info|opportunity|warn|danger\",\"tts\":\"...\",\"chat\":\"...\",\"is_macro\":false,\"request_tab\":false}\n\
+4. TTS RULES: Keep `tts` to 2-6 punchy ENGLISH words for fast action/opportunity (e.g. \"Take plate then recall\", \"Jungle bot, fight top\", \"Dive Rumble now\"). \
+If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Check coach message\" while putting 1-3 ultra-short Vietnamese lines in `chat`.\n\
+5. Set `request_tab`:true ONLY when you specifically need objective timers/bounties/summoners from the scoreboard."
+                .to_string(),
+        );
+    }
+
+    let me_line = snap
+        .me
+        .as_ref()
+        .map(|m| {
+            format!(
+                "{} {} Lv{} HP:{}/{}({}%) Gold:{}g KDA:{}/{}/{} CS:{} Dead:{}({}) Items:[{}]",
+                m.display_label,
+                m.position,
+                m.level,
+                snap.current_hp,
+                snap.max_hp,
+                snap.hp_pct,
+                snap.current_gold,
+                m.kills,
+                m.deaths,
+                m.assists,
+                m.cs,
+                m.is_dead,
+                m.respawn_secs,
+                m.items.join(", ")
+            )
+        })
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    let allies_line = snap
+        .allies
+        .iter()
+        .map(|p| {
+            format!(
+                "{} Lv{} {}/{}/{} {}{}",
+                p.display_label,
+                p.level,
+                p.kills,
+                p.deaths,
+                p.assists,
+                if p.is_dead {
+                    format!("[DEAD {}s] ", p.respawn_secs)
+                } else {
+                    String::new()
+                },
+                p.items.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+
+    let enemies_line = snap
+        .enemies
+        .iter()
+        .map(|p| {
+            format!(
+                "{} Lv{} {}/{}/{} {}{}",
+                p.display_label,
+                p.level,
+                p.kills,
+                p.deaths,
+                p.assists,
+                if p.is_dead {
+                    format!("[DEAD {}s] ", p.respawn_secs)
+                } else {
+                    String::new()
+                },
+                p.items.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+
+    parts.push(format!(
+        "TRIGGER:{trigger} | TIME:{} | MODE:{}\nME: {me_line}\nALLIES: {allies_line}\nENEMIES: {enemies_line}",
+        snap.game_time, snap.game_mode
+    ));
+
+    if !events.is_empty() {
+        let ev_str = events
+            .iter()
+            .map(|e| format!("[{}] {}", e.severity, e.summary))
+            .collect::<Vec<_>>()
+            .join("; ");
+        parts.push(format!("NEW_EVENTS: {ev_str}"));
+    }
+
+    if let Some(m) = minimap {
+        parts.push(format!(
+            "MINIMAP({}): visible=[{}] missing=[{}] wave={} opp={} danger={}",
+            m.game_time,
+            m.visible_enemies.join(", "),
+            m.missing_enemies.join(", "),
+            m.wave_state,
+            m.opportunity,
+            m.danger
+        ));
+    }
+
+    if let Some(tb) = tab {
+        parts.push(format!(
+            "TAB({}): timers={} summary={}",
+            tb.game_time, tb.objective_timers, tb.summary
+        ));
+    }
+
+    parts.push("Respond with ONE JSON object now.".to_string());
+    parts.join("\n")
+}
+
+pub fn parse_strat_response(raw: &str) -> StratLlmPayload {
+    if let Some(json_str) = extract_json_object(raw) {
+        if let Ok(mut p) = serde_json::from_str::<StratLlmPayload>(&json_str) {
+            if p.is_macro && !p.tts.eq_ignore_ascii_case("Check coach message") {
+                p.tts = "Check coach message".to_string();
+            }
+            if p.chat.trim().is_empty() {
+                p.chat = p.tts.clone();
+            }
+            return p;
+        }
+    }
+
+    let clean = raw.trim();
+    let short_chat: String = clean.chars().take(220).collect();
+    StratLlmPayload {
+        priority: "info".to_string(),
+        tts: "Check coach message".to_string(),
+        chat: if short_chat.is_empty() {
+            "Ổn định — tiếp tục giữ nhịp farm & tầm nhìn.".to_string()
+        } else {
+            short_chat
+        },
+        is_macro: true,
+        request_tab: false,
+    }
+}
+
+pub fn extract_json_object(raw: &str) -> Option<String> {
+    let stripped = raw
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+
+    let start = stripped.find('{')?;
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut escaped = false;
+    for (idx, ch) in stripped[start..].char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_str => escaped = true,
+            '"' => in_str = !in_str,
+            '{' if !in_str => depth += 1,
+            '}' if !in_str => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(stripped[start..=start + idx].to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_json_with_fences_and_prose() {
+        let raw = "Here is the callout:\n```json\n{\"priority\":\"opportunity\",\"tts\":\"Kill Rumble now\",\"chat\":\"Rumble hết chiêu — lao vào ăn mạng!\",\"is_macro\":false,\"request_tab\":false}\n```\nGood luck.";
+        let parsed = parse_strat_response(raw);
+        assert_eq!(parsed.priority, "opportunity");
+        assert_eq!(parsed.tts, "Kill Rumble now");
+        assert!(!parsed.is_macro);
+        assert!(!parsed.request_tab);
+    }
+
+    #[test]
+    fn test_macro_forces_check_coach_message_tts() {
+        let raw = r#"{"priority":"warn","tts":"Build Force of Nature next","chat":"Lên Force of Nature chống 3 AP","is_macro":true,"request_tab":false}"#;
+        let parsed = parse_strat_response(raw);
+        assert!(parsed.is_macro);
+        assert_eq!(parsed.tts, "Check coach message");
+    }
+}

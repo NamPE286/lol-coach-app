@@ -1,0 +1,320 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfig {
+    pub player_name: String,
+    pub strat_model: String,
+    pub vision_model: String,
+    pub periodic_strat_secs: u64,
+    pub minimap_interval_secs: u64,
+    pub tab_prompt_interval_secs: u64,
+    pub tts_enabled: bool,
+    pub vision_enabled: bool,
+    pub tts_rate: i32,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            player_name: "NamPE15".to_string(),
+            strat_model: "gemini-4-hydrogen-low".to_string(),
+            vision_model: "gemini-4-hydrogen-low".to_string(),
+            periodic_strat_secs: 15,
+            minimap_interval_secs: 8,
+            tab_prompt_interval_secs: 75,
+            tts_enabled: true,
+            vision_enabled: true,
+            tts_rate: 2,
+        }
+    }
+}
+
+// ---------- LoL Live Client Data API Raw Schemas ----------
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AllGameData {
+    #[serde(default)]
+    pub active_player: ActivePlayer,
+    #[serde(default)]
+    pub all_players: Vec<PlayerEntry>,
+    #[serde(default)]
+    pub events: EventsWrapper,
+    #[serde(default)]
+    pub game_data: GameData,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivePlayer {
+    #[serde(default)]
+    pub riot_id: Option<String>,
+    #[serde(default)]
+    pub riot_id_game_name: Option<String>,
+    #[serde(default)]
+    pub summoner_name: Option<String>,
+    #[serde(default)]
+    pub level: u32,
+    #[serde(default)]
+    pub current_gold: f64,
+    #[serde(default)]
+    pub champion_stats: ChampionStats,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct ChampionStats {
+    #[serde(default)]
+    pub current_health: f64,
+    #[serde(default)]
+    pub max_health: f64,
+    #[serde(default)]
+    pub attack_damage: f64,
+    #[serde(default)]
+    pub ability_power: f64,
+    #[serde(default)]
+    pub armor: f64,
+    #[serde(default)]
+    pub magic_resist: f64,
+    #[serde(default)]
+    pub move_speed: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerEntry {
+    #[serde(default)]
+    pub champion_name: String,
+    #[serde(default)]
+    pub riot_id: Option<String>,
+    #[serde(default)]
+    pub riot_id_game_name: Option<String>,
+    #[serde(default)]
+    pub summoner_name: Option<String>,
+    #[serde(default)]
+    pub team: String,
+    #[serde(default)]
+    pub position: String,
+    #[serde(default)]
+    pub level: u32,
+    #[serde(default)]
+    pub is_dead: bool,
+    #[serde(default)]
+    pub respawn_timer: f64,
+    #[serde(default)]
+    pub scores: PlayerScores,
+    #[serde(default)]
+    pub items: Vec<PlayerItem>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct PlayerScores {
+    #[serde(default)]
+    pub kills: u32,
+    #[serde(default)]
+    pub deaths: u32,
+    #[serde(default)]
+    pub assists: u32,
+    #[serde(default)]
+    pub creep_score: u32,
+    #[serde(default)]
+    pub ward_score: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct PlayerItem {
+    #[serde(default, rename = "itemID")]
+    pub item_id: u32,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub price: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct GameData {
+    #[serde(default)]
+    pub game_mode: String,
+    #[serde(default)]
+    pub game_time: f64,
+    #[serde(default)]
+    pub map_name: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct EventsWrapper {
+    #[serde(default, rename = "Events")]
+    pub events: Vec<RawGameEvent>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[allow(dead_code)]
+pub struct RawGameEvent {
+    #[serde(default, rename = "EventID")]
+    pub event_id: u64,
+    #[serde(default, rename = "EventName")]
+    pub event_name: String,
+    #[serde(default, rename = "EventTime")]
+    pub event_time: f64,
+    #[serde(default, rename = "KillerName")]
+    pub killer_name: Option<String>,
+    #[serde(default, rename = "VictimName")]
+    pub victim_name: Option<String>,
+    #[serde(default, rename = "DragonType")]
+    pub dragon_type: Option<String>,
+    #[serde(default, rename = "TurretKilled")]
+    pub turret_killed: Option<String>,
+    #[serde(default, rename = "InhibKilled")]
+    pub inhib_killed: Option<String>,
+}
+
+// ---------- Normalized Frontend / Coach Payloads ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerSnapshot {
+    pub in_game_name: String,
+    pub champion: String,
+    pub display_label: String,
+    pub team: String,
+    pub is_ally: bool,
+    pub is_me: bool,
+    pub position: String,
+    pub level: u32,
+    pub kills: u32,
+    pub deaths: u32,
+    pub assists: u32,
+    pub cs: u32,
+    pub is_dead: bool,
+    pub respawn_secs: u32,
+    pub items: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectiveSummary {
+    pub event_id: u64,
+    pub game_time: String,
+    pub event_name: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchSnapshot {
+    pub in_game: bool,
+    pub game_time_secs: u64,
+    pub game_time: String,
+    pub game_mode: String,
+    pub me: Option<PlayerSnapshot>,
+    pub current_hp: u32,
+    pub max_hp: u32,
+    pub hp_pct: u32,
+    pub current_gold: u32,
+    pub allies: Vec<PlayerSnapshot>,
+    pub enemies: Vec<PlayerSnapshot>,
+    pub recent_objectives: Vec<ObjectiveSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackedEvent {
+    pub id: String,
+    pub game_time: String,
+    pub kind: String,
+    pub severity: String, // "info" | "opportunity" | "warn" | "danger"
+    pub summary: String,
+    pub urgent_llm: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisionInsight {
+    pub id: String,
+    pub kind: String, // "minimap" | "tab"
+    pub game_time: String,
+    pub timestamp: String,
+    pub visible_enemies: Vec<String>,
+    pub missing_enemies: Vec<String>,
+    pub wave_state: String,
+    pub opportunity: String,
+    pub danger: String,
+    pub objective_timers: String,
+    pub summary: String,
+    pub latency_ms: u64,
+    pub preview_b64: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StratCall {
+    pub id: String,
+    pub game_time: String,
+    pub timestamp: String,
+    pub trigger: String,
+    pub priority: String, // "info" | "opportunity" | "warn" | "danger"
+    pub tts: String,
+    pub chat: String,
+    pub is_macro: bool,
+    pub latency_ms: u64,
+    pub conversation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchSummary {
+    pub champion: String,
+    pub in_game_name: String,
+    pub kda: String,
+    pub cs: u32,
+    pub duration: String,
+    pub markdown: String,
+    pub generated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub running: bool,
+    pub phase: String, // "idle" | "waiting" | "in_game" | "ended"
+    pub conversation_id: Option<String>,
+    pub tab_status: String, // "idle" | "waiting" | "captured"
+    pub agy_busy: bool,
+    pub vision_busy: bool,
+    pub last_error: Option<String>,
+}
+
+impl Default for EngineStatus {
+    fn default() -> Self {
+        Self {
+            running: false,
+            phase: "idle".to_string(),
+            conversation_id: None,
+            tab_status: "idle".to_string(),
+            agy_busy: false,
+            vision_busy: false,
+            last_error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiBootstrapState {
+    pub config: AppConfig,
+    pub status: EngineStatus,
+    pub snapshot: Option<MatchSnapshot>,
+    pub events: Vec<TrackedEvent>,
+    pub strats: Vec<StratCall>,
+    pub last_minimap: Option<VisionInsight>,
+    pub last_tab: Option<VisionInsight>,
+    pub summary: Option<MatchSummary>,
+}

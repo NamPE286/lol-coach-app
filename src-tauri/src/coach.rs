@@ -1,0 +1,625 @@
+use crate::capture::{capture_region, CaptureMode};
+use crate::events::EventTracker;
+use crate::input::TabTrigger;
+use crate::llm::{
+    analyze_vision_stateless, build_strat_prompt, parse_strat_response, MatchConversation,
+};
+use crate::lol_api::{build_lol_http_client, fetch_live_game, normalize_snapshot};
+use crate::models::{
+    AppConfig, EngineStatus, MatchSnapshot, MatchSummary, StratCall, TrackedEvent, UiBootstrapState,
+    VisionInsight,
+};
+use crate::tts::TtsEngine;
+use chrono::Local;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{mpsc, RwLock};
+use tokio::task::JoinHandle;
+use uuid::Uuid;
+
+#[derive(Debug, Clone)]
+pub struct StratSignal {
+    pub trigger: String,
+    pub events: Vec<TrackedEvent>,
+}
+
+pub struct SharedCoachState {
+    pub config: RwLock<AppConfig>,
+    pub status: RwLock<EngineStatus>,
+    pub snapshot: RwLock<Option<MatchSnapshot>>,
+    pub events: RwLock<Vec<TrackedEvent>>,
+    pub strats: RwLock<Vec<StratCall>>,
+    pub last_minimap: RwLock<Option<VisionInsight>>,
+    pub last_tab: RwLock<Option<VisionInsight>>,
+    pub summary: RwLock<Option<MatchSummary>>,
+    pub tts: TtsEngine,
+    pub tab_trigger: RwLock<Option<Arc<TabTrigger>>>,
+    pub strat_tx: RwLock<Option<mpsc::UnboundedSender<StratSignal>>>,
+    pub worker_handles: RwLock<Vec<JoinHandle<()>>>,
+}
+
+impl SharedCoachState {
+    pub fn new() -> Self {
+        let cfg = AppConfig::default();
+        let tts = TtsEngine::new(cfg.tts_enabled, cfg.tts_rate);
+        Self {
+            config: RwLock::new(cfg),
+            status: RwLock::new(EngineStatus::default()),
+            snapshot: RwLock::new(None),
+            events: RwLock::new(Vec::new()),
+            strats: RwLock::new(Vec::new()),
+            last_minimap: RwLock::new(None),
+            last_tab: RwLock::new(None),
+            summary: RwLock::new(None),
+            tts,
+            tab_trigger: RwLock::new(None),
+            strat_tx: RwLock::new(None),
+            worker_handles: RwLock::new(Vec::new()),
+        }
+    }
+
+    pub async fn bootstrap_snapshot(&self) -> UiBootstrapState {
+        UiBootstrapState {
+            config: self.config.read().await.clone(),
+            status: self.status.read().await.clone(),
+            snapshot: self.snapshot.read().await.clone(),
+            events: self.events.read().await.clone(),
+            strats: self.strats.read().await.clone(),
+            last_minimap: self.last_minimap.read().await.clone(),
+            last_tab: self.last_tab.read().await.clone(),
+            summary: self.summary.read().await.clone(),
+        }
+    }
+}
+
+fn emit_status(app: &AppHandle, status: &EngineStatus) {
+    let _ = app.emit("lol:engine_status", status.clone());
+}
+
+pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Result<(), String> {
+    {
+        let st = state.status.read().await;
+        if st.running {
+            return Ok(());
+        }
+    }
+
+    // Reset per-session logs while preserving config
+    {
+        let mut st = state.status.write().await;
+        st.running = true;
+        st.phase = "waiting".to_string();
+        st.tab_status = "idle".to_string();
+        st.last_error = None;
+        emit_status(&app, &st);
+    }
+
+    let (strat_tx, mut strat_rx) = mpsc::unbounded_channel::<StratSignal>();
+    *state.strat_tx.write().await = Some(strat_tx.clone());
+
+    let app_tab = app.clone();
+    let state_tab = state.clone();
+    let (tab_trigger, mut tab_rx) = TabTrigger::spawn(state.tts.clone(), move |tab_st| {
+        let app_c = app_tab.clone();
+        let state_c = state_tab.clone();
+        let tab_st_owned = tab_st.to_string();
+        tokio::spawn(async move {
+            let mut st = state_c.status.write().await;
+            st.tab_status = tab_st_owned;
+            emit_status(&app_c, &st);
+        });
+    });
+    let tab_trigger = Arc::new(tab_trigger);
+    *state.tab_trigger.write().await = Some(tab_trigger.clone());
+
+    let (match_end_tx, mut match_end_rx) = mpsc::unbounded_channel::<MatchSnapshot>();
+
+    // ---------- Task 1: LoL API Poller & Event Diff Loop (1s tick) ----------
+    let app_api = app.clone();
+    let state_api = state.clone();
+    let strat_tx_api = strat_tx.clone();
+    let tab_trigger_api = tab_trigger.clone();
+    let h_api = tokio::spawn(async move {
+        let client = build_lol_http_client();
+        let mut tracker = EventTracker::new();
+        let mut prev_snap: Option<MatchSnapshot> = None;
+        let mut last_tab_prompt = Instant::now();
+        let mut was_in_game = false;
+
+        loop {
+            if !state_api.status.read().await.running {
+                break;
+            }
+
+            let cfg = state_api.config.read().await.clone();
+            let raw = fetch_live_game(&client).await;
+            let curr = raw
+                .as_ref()
+                .and_then(|r| normalize_snapshot(r, &cfg.player_name));
+
+            match curr {
+                Some(snap) => {
+                    if !was_in_game {
+                        was_in_game = true;
+                        tracker.reset();
+                        state_api.events.write().await.clear();
+                        state_api.strats.write().await.clear();
+                        *state_api.summary.write().await = None;
+                        *state_api.last_minimap.write().await = None;
+                        *state_api.last_tab.write().await = None;
+                        last_tab_prompt = Instant::now();
+
+                        {
+                            let mut st = state_api.status.write().await;
+                            st.phase = "in_game".to_string();
+                            emit_status(&app_api, &st);
+                        }
+                        state_api.tts.speak_async("Match started", true);
+                        let _ = strat_tx_api.send(StratSignal {
+                            trigger: "MatchStart".to_string(),
+                            events: vec![],
+                        });
+                    }
+
+                    let vision_latest = state_api.last_minimap.read().await.clone();
+                    let new_events = tracker.diff(prev_snap.as_ref(), &snap, vision_latest.as_ref());
+
+                    if !new_events.is_empty() {
+                        // Immediate local TTS reflex for critical HP / Gold / EnemyDown
+                        for ev in &new_events {
+                            if ev.kind == "LowHpDanger" {
+                                state_api.tts.speak_async(
+                                    format!("Low HP {} percent, recall", snap.hp_pct),
+                                    true,
+                                );
+                            } else if ev.kind == "HighGoldRecall" {
+                                state_api.tts.speak_async(
+                                    format!("Recall, {} gold", snap.current_gold),
+                                    false,
+                                );
+                            }
+                            let _ = app_api.emit("lol:event", ev.clone());
+                        }
+
+                        {
+                            let mut ev_log = state_api.events.write().await;
+                            ev_log.extend(new_events.iter().cloned());
+                            if ev_log.len() > 120 {
+                                let drain = ev_log.len() - 120;
+                                ev_log.drain(0..drain);
+                            }
+                        }
+
+                        if new_events.iter().any(|e| e.urgent_llm) {
+                            let _ = strat_tx_api.send(StratSignal {
+                                trigger: new_events
+                                    .iter()
+                                    .map(|e| e.kind.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("+"),
+                                events: new_events,
+                            });
+                        }
+                    }
+
+                    // Periodic TAB prompt if enabled & enough time passed
+                    if cfg.vision_enabled
+                        && cfg.tab_prompt_interval_secs > 0
+                        && snap.game_time_secs >= 90
+                        && last_tab_prompt.elapsed().as_secs() >= cfg.tab_prompt_interval_secs
+                    {
+                        last_tab_prompt = Instant::now();
+                        if tab_trigger_api.request_tab(&state_api.tts) {
+                            let mut st = state_api.status.write().await;
+                            st.tab_status = "waiting".to_string();
+                            emit_status(&app_api, &st);
+                        }
+                    }
+
+                    *state_api.snapshot.write().await = Some(snap.clone());
+                    let _ = app_api.emit("lol:state", snap.clone());
+                    prev_snap = Some(snap);
+                    tokio::time::sleep(Duration::from_millis(1000)).await;
+                }
+                None => {
+                    if was_in_game {
+                        was_in_game = false;
+                        tab_trigger_api.disarm();
+                        if let Some(last_snap) = prev_snap.take() {
+                            let _ = match_end_tx.send(last_snap);
+                        }
+                        let mut st = state_api.status.write().await;
+                        st.phase = "ended".to_string();
+                        st.tab_status = "idle".to_string();
+                        emit_status(&app_api, &st);
+                    } else {
+                        let mut st = state_api.status.write().await;
+                        if st.phase != "waiting" && st.phase != "ended" {
+                            st.phase = "waiting".to_string();
+                            emit_status(&app_api, &st);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                }
+            }
+        }
+    });
+
+    // ---------- Task 2: Bottom-Right 1/4 Minimap Vision Worker (Stateless Fast Model) ----------
+    let app_vis = app.clone();
+    let state_vis = state.clone();
+    let strat_tx_vis = strat_tx.clone();
+    let h_vis = tokio::spawn(async move {
+        loop {
+            if !state_vis.status.read().await.running {
+                break;
+            }
+            let cfg = state_vis.config.read().await.clone();
+            let snap_opt = state_vis.snapshot.read().await.clone();
+
+            if cfg.vision_enabled {
+                if let Some(snap) = snap_opt {
+                    if snap.in_game {
+                        {
+                            let mut st = state_vis.status.write().await;
+                            st.vision_busy = true;
+                            emit_status(&app_vis, &st);
+                        }
+
+                        let cap = tokio::task::spawn_blocking(|| {
+                            capture_region(CaptureMode::MinimapQuarter, "minimap_latest.jpg")
+                        })
+                        .await;
+
+                        if let Ok(Ok(res)) = cap {
+                            let ctx = format!(
+                                "Time {} | {} HP:{}% Gold:{}",
+                                snap.game_time,
+                                snap.me
+                                    .as_ref()
+                                    .map(|m| m.display_label.as_str())
+                                    .unwrap_or("Player"),
+                                snap.hp_pct,
+                                snap.current_gold
+                            );
+                            let vis = analyze_vision_stateless(
+                                &cfg.vision_model,
+                                "minimap",
+                                &res.file_path,
+                                Some(res.preview_b64),
+                                &snap.game_time,
+                                &ctx,
+                            )
+                            .await;
+
+                            if let Ok(insight) = vis {
+                                *state_vis.last_minimap.write().await = Some(insight.clone());
+                                let _ = app_vis.emit("lol:vision", insight.clone());
+
+                                let has_opp = !insight.opportunity.is_empty()
+                                    && insight.opportunity.to_lowercase() != "none";
+                                let has_danger = !insight.danger.is_empty()
+                                    && insight.danger.to_lowercase() != "none";
+                                if has_opp || has_danger {
+                                    let _ = strat_tx_vis.send(StratSignal {
+                                        trigger: "MinimapInsight".to_string(),
+                                        events: vec![],
+                                    });
+                                }
+                            }
+                        }
+
+                        {
+                            let mut st = state_vis.status.write().await;
+                            st.vision_busy = false;
+                            emit_status(&app_vis, &st);
+                        }
+                    }
+                }
+            }
+
+            let wait_secs = state_vis.config.read().await.minimap_interval_secs.max(4);
+            tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+        }
+    });
+
+    // ---------- Task 3: TAB Scoreboard Capture Processor (Stateless Fast Model) ----------
+    let app_tab_proc = app.clone();
+    let state_tab_proc = state.clone();
+    let strat_tx_tab = strat_tx.clone();
+    let h_tab_proc = tokio::spawn(async move {
+        while let Some(cap_res) = tab_rx.recv().await {
+            if !state_tab_proc.status.read().await.running {
+                break;
+            }
+            let cfg = state_tab_proc.config.read().await.clone();
+            let snap_opt = state_tab_proc.snapshot.read().await.clone();
+            let game_time = snap_opt
+                .as_ref()
+                .map(|s| s.game_time.as_str())
+                .unwrap_or("00:00")
+                .to_string();
+
+            let ctx = snap_opt
+                .as_ref()
+                .and_then(|s| s.me.as_ref())
+                .map(|m| format!("Time {game_time} | {}", m.display_label))
+                .unwrap_or_else(|| format!("Time {game_time}"));
+
+            if let Ok(insight) = analyze_vision_stateless(
+                &cfg.vision_model,
+                "tab",
+                &cap_res.file_path,
+                Some(cap_res.preview_b64),
+                &game_time,
+                &ctx,
+            )
+            .await
+            {
+                *state_tab_proc.last_tab.write().await = Some(insight.clone());
+                let _ = app_tab_proc.emit("lol:vision", insight);
+                let _ = strat_tx_tab.send(StratSignal {
+                    trigger: "TabScoreboard".to_string(),
+                    events: vec![],
+                });
+            }
+
+            let mut st = state_tab_proc.status.write().await;
+            st.tab_status = "idle".to_string();
+            emit_status(&app_tab_proc, &st);
+        }
+    });
+
+    // ---------- Task 4: Persistent 1-Conversation-Per-Match Strategy Coordinator ----------
+    let app_strat = app.clone();
+    let state_strat = state.clone();
+    let tab_trigger_strat = tab_trigger.clone();
+    let h_strat = tokio::spawn(async move {
+        let mut match_conv: Option<MatchConversation> = None;
+        let mut saved_cid: Option<String> = None;
+        let mut is_first_turn = true;
+        let mut last_strat_at = Instant::now();
+
+        loop {
+            if !state_strat.status.read().await.running {
+                break;
+            }
+
+            let periodic_secs = state_strat
+                .config
+                .read()
+                .await
+                .periodic_strat_secs
+                .max(5);
+            let wait_dur = Duration::from_secs(periodic_secs)
+                .saturating_sub(last_strat_at.elapsed())
+                .max(Duration::from_millis(250));
+
+            let mut pending_trigger: Option<StratSignal> = None;
+            let mut ended_snap: Option<MatchSnapshot> = None;
+
+            tokio::select! {
+                Some(sig) = strat_rx.recv() => {
+                    // Coalesce any burst of signals queued simultaneously
+                    let mut merged_events = sig.events;
+                    let mut triggers = vec![sig.trigger];
+                    while let Ok(more) = strat_rx.try_recv() {
+                        triggers.push(more.trigger);
+                        merged_events.extend(more.events);
+                    }
+                    pending_trigger = Some(StratSignal {
+                        trigger: triggers.join(" | "),
+                        events: merged_events,
+                    });
+                }
+                Some(last_snap) = match_end_rx.recv() => {
+                    ended_snap = Some(last_snap);
+                }
+                _ = tokio::time::sleep(wait_dur) => {
+                    if state_strat.snapshot.read().await.is_some() {
+                        pending_trigger = Some(StratSignal {
+                            trigger: format!("Periodic{}s", periodic_secs),
+                            events: vec![],
+                        });
+                    }
+                }
+            }
+
+            // Handle End-of-Match Summary inside the SAME match conversation!
+            if let Some(last_snap) = ended_snap {
+                if let Some(ref mut conv) = match_conv {
+                    {
+                        let mut st = state_strat.status.write().await;
+                        st.agy_busy = true;
+                        emit_status(&app_strat, &st);
+                    }
+                    let summary_prompt = format!(
+                        "The match just ENDED at {}. Final snapshot:\n{}\n\
+Write a concise, structured post-game review in Vietnamese (always `Champ (InGameName)` and ENGLISH item names): \
+1) Match Overview, 2) What went well, 3) Mistakes & Key Turning Points, 4) Top 2 actionable improvements for next game.",
+                        last_snap.game_time,
+                        build_strat_prompt(false, "MatchEnded", &last_snap, &[], None, None)
+                    );
+                    let resp = conv.send_turn(&summary_prompt).await;
+                    {
+                        let mut st = state_strat.status.write().await;
+                        st.agy_busy = false;
+                        emit_status(&app_strat, &st);
+                    }
+                    if let Ok(turn) = resp {
+                        let me = last_snap.me.as_ref();
+                        let summary = MatchSummary {
+                            champion: me.map(|m| m.champion.clone()).unwrap_or_default(),
+                            in_game_name: me.map(|m| m.in_game_name.clone()).unwrap_or_else(|| "NamPE15".into()),
+                            kda: me
+                                .map(|m| format!("{}/{}/{}", m.kills, m.deaths, m.assists))
+                                .unwrap_or_else(|| "0/0/0".into()),
+                            cs: me.map(|m| m.cs).unwrap_or(0),
+                            duration: last_snap.game_time.clone(),
+                            markdown: turn.response,
+                            generated_at: Local::now().format("%H:%M:%S").to_string(),
+                        };
+                        *state_strat.summary.write().await = Some(summary.clone());
+                        let _ = app_strat.emit("lol:summary", summary);
+                        state_strat.tts.speak_async("Match ended, check summary", true);
+                    }
+                }
+                if let Some(conv) = match_conv.take() {
+                    conv.close().await;
+                }
+                saved_cid = None;
+                is_first_turn = true;
+                continue;
+            }
+
+            let Some(sig) = pending_trigger else {
+                continue;
+            };
+            let Some(snap) = state_strat.snapshot.read().await.clone() else {
+                continue;
+            };
+            if !snap.in_game {
+                continue;
+            }
+
+            let cfg = state_strat.config.read().await.clone();
+
+            // Ensure persistent match conversation exists (1 conversation per match)
+            if match_conv.is_none() || match_conv.as_ref().map(|c| c.model() != cfg.strat_model).unwrap_or(false) {
+                if let Some(old) = match_conv.take() {
+                    old.close().await;
+                }
+                match MatchConversation::spawn(&cfg.strat_model, saved_cid.as_deref()).await {
+                    Ok(c) => {
+                        saved_cid = c.conversation_id();
+                        let mut st = state_strat.status.write().await;
+                        st.conversation_id = saved_cid.clone();
+                        emit_status(&app_strat, &st);
+                        match_conv = Some(c);
+                    }
+                    Err(e) => {
+                        let mut st = state_strat.status.write().await;
+                        st.last_error = Some(e);
+                        emit_status(&app_strat, &st);
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        continue;
+                    }
+                }
+            }
+
+            let minimap = state_strat.last_minimap.read().await.clone();
+            let tab = state_strat.last_tab.read().await.clone();
+            let prompt = build_strat_prompt(
+                is_first_turn,
+                &sig.trigger,
+                &snap,
+                &sig.events,
+                minimap.as_ref(),
+                tab.as_ref(),
+            );
+
+            {
+                let mut st = state_strat.status.write().await;
+                st.agy_busy = true;
+                emit_status(&app_strat, &st);
+            }
+
+            let turn_res = match match_conv.as_mut() {
+                Some(conv) => conv.send_turn(&prompt).await,
+                None => Err("Missing conversation".to_string()),
+            };
+
+            match turn_res {
+                Ok(turn) => {
+                    is_first_turn = false;
+                    last_strat_at = Instant::now();
+                    if turn.conversation_id.is_some() {
+                        saved_cid = turn.conversation_id.clone();
+                    }
+
+                    let parsed = parse_strat_response(&turn.response);
+                    let urgent_tts = matches!(parsed.priority.as_str(), "danger" | "opportunity");
+                    if !parsed.tts.trim().is_empty() {
+                        state_strat.tts.speak_async(parsed.tts.clone(), urgent_tts);
+                    }
+
+                    if parsed.request_tab {
+                        if tab_trigger_strat.request_tab(&state_strat.tts) {
+                            let mut st = state_strat.status.write().await;
+                            st.tab_status = "waiting".to_string();
+                            emit_status(&app_strat, &st);
+                        }
+                    }
+
+                    let call = StratCall {
+                        id: Uuid::new_v4().to_string(),
+                        game_time: snap.game_time.clone(),
+                        timestamp: Local::now().format("%H:%M:%S").to_string(),
+                        trigger: sig.trigger,
+                        priority: parsed.priority,
+                        tts: parsed.tts,
+                        chat: parsed.chat,
+                        is_macro: parsed.is_macro,
+                        latency_ms: turn.latency_ms,
+                        conversation_id: saved_cid.clone(),
+                    };
+
+                    {
+                        let mut st = state_strat.status.write().await;
+                        st.agy_busy = false;
+                        st.conversation_id = saved_cid.clone();
+                        st.last_error = None;
+                        emit_status(&app_strat, &st);
+                    }
+
+                    {
+                        let mut log = state_strat.strats.write().await;
+                        log.insert(0, call.clone());
+                        if log.len() > 60 {
+                            log.truncate(60);
+                        }
+                    }
+                    let _ = app_strat.emit("lol:strat", call);
+                }
+                Err(e) => {
+                    // Respawn cleanly on next turn using saved conversation_id
+                    if let Some(broken) = match_conv.take() {
+                        broken.close().await;
+                    }
+                    let mut st = state_strat.status.write().await;
+                    st.agy_busy = false;
+                    st.last_error = Some(e);
+                    emit_status(&app_strat, &st);
+                }
+            }
+        }
+
+        if let Some(conv) = match_conv.take() {
+            conv.close().await;
+        }
+    });
+
+    *state.worker_handles.write().await = vec![h_api, h_vis, h_tab_proc, h_strat];
+    Ok(())
+}
+
+pub async fn stop_coaching(app: AppHandle, state: Arc<SharedCoachState>) {
+    {
+        let mut st = state.status.write().await;
+        st.running = false;
+        st.phase = "idle".to_string();
+        st.agy_busy = false;
+        st.vision_busy = false;
+        st.tab_status = "idle".to_string();
+        emit_status(&app, &st);
+    }
+    if let Some(ref tt) = *state.tab_trigger.read().await {
+        tt.disarm();
+    }
+    *state.strat_tx.write().await = None;
+    let handles = std::mem::take(&mut *state.worker_handles.write().await);
+    for h in handles {
+        h.abort();
+    }
+}
