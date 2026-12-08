@@ -1,6 +1,6 @@
 use crate::models::{
-    MatchSnapshot, MatchSummary, MinimapChampionSpot, PostMatchInsight, StratCall, TrackedEvent,
-    VisionInsight,
+    BuildPathItem, MatchSnapshot, MatchSummary, MinimapChampionSpot, PostMatchInsight, StratCall,
+    TrackedEvent, VisionInsight,
 };
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,40 @@ pub struct GoalStatusUpdate {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum RawBuildPathEntry {
+    Obj(BuildPathItem),
+    NameOnly(String),
+}
+
+fn deserialize_build_path<'de, D>(deserializer: D) -> Result<Vec<BuildPathItem>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<Vec<RawBuildPathEntry>>::deserialize(deserializer)?.unwrap_or_default();
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for entry in raw {
+        let (name, tag) = match entry {
+            RawBuildPathEntry::Obj(b) => (b.name.trim().to_string(), b.tag.trim().to_string()),
+            RawBuildPathEntry::NameOnly(s) => (s.trim().to_string(), String::new()),
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let key = name.to_lowercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        out.push(BuildPathItem { name, tag });
+        if out.len() >= 6 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct StratLlmPayload {
     #[serde(default = "default_priority")]
     pub priority: String,
@@ -35,10 +69,14 @@ pub struct StratLlmPayload {
     pub chat: String,
     #[serde(default)]
     pub build_hint: String,
+    #[serde(default, deserialize_with = "deserialize_build_path")]
+    pub build_path: Vec<BuildPathItem>,
     #[serde(default)]
     pub is_macro: bool,
     #[serde(default)]
     pub request_tab: bool,
+    #[serde(default)]
+    pub player_said: String,
     #[serde(default)]
     pub goal_updates: Vec<GoalStatusUpdate>,
 }
@@ -107,7 +145,9 @@ impl MatchConversation {
             .arg("--effort")
             .arg("low")
             .arg("--disable-slash-commands")
-            .arg("--dangerously-skip-permissions");
+            .arg("--dangerously-skip-permissions")
+            .arg("--add-dir")
+            .arg(crate::voice::voice_temp_dir());
 
         if let Some(cid) = resume_id {
             cmd.arg("--conversation").arg(cid);
@@ -394,8 +434,10 @@ pub fn build_strat_prompt(
     tab: Option<&VisionInsight>,
     tab_age_secs: Option<u64>,
     active_goals: &[StratCall],
+    current_build_path: &[BuildPathItem],
     recent_actions: Option<&str>,
     latency_note: Option<&str>,
+    voice_audio_path: Option<&Path>,
     ui_lang: &str,
     game_lang: &str,
     tts_lang: &str,
@@ -409,21 +451,13 @@ pub fn build_strat_prompt(
         };
 
         let shop_hint_rule = if game_lang.eq_ignore_ascii_case("vi") {
-            "5. SHOP RECOMMENDED DIRECTION (`build_hint`): Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop Khuyên dùng (Recommended) direction + VIETNAMESE item name, e.g.:\n\
-   - \"Khuyên dùng -> Chống SMPT (Kháng Phép): Giáp Thiên Nhiên\"\n\
-   - \"Khuyên dùng -> Vết Thương Sâu (Giảm Hồi Máu): Lời Nhắc Tử Vong / Giáp Gai\"\n\
-   - \"Khuyên dùng -> Xuyên Giáp: Rìu Đen / Nỏ Thần Dominik\"\n\
-   - \"Khuyên dùng -> Cơ động / Đẩy lính: Chùy Phản Kích / Giáp Liệt Sĩ\"\n\
-   Leave `build_hint`: \"\" if no item guidance is needed on this tick."
+            "5. SHOP RECOMMENDED DIRECTION (`build_hint`) & FULL BUILD PATH (`build_path`):\n\
+   - `build_hint`: Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop Khuyên dùng (Recommended) direction + VIETNAMESE item name (e.g. \"Khuyên dùng -> Chống SMPT (Kháng Phép): Giáp Thiên Nhiên\"). Leave `\"\"` if not recalling/buying this tick.\n\
+   - `build_path`: A 5-6 COMPLETED/MAJOR item roadmap in purchase order (like LoL Shop Recommended: Core 1, Tier-2 Boots, Core 2, Core 3, Situational 4-5 — NO starter items like Khiên/Kiếm Doran or basic components). Use EXACT Vietnamese LoL client completed item names and short Vietnamese tags (`\"Cốt lõi\"`, `\"Giày\"`, `\"Chống SMPT\"`, `\"Giảm Hồi Máu\"`, `\"Xuyên Giáp\"`, `\"Sống sót\"`), e.g. `[{\"name\":\"Chùy Phản Kích\",\"tag\":\"Cốt lõi\"},{\"name\":\"Giày Thép Gai\",\"tag\":\"Giày\"}]`. ALWAYS output `build_path` on the FIRST turn (`MatchStart`) and whenever fed enemies / game state warrant adapting items; output `\"build_path\":[]` if keeping `CURRENT_BUILD_PATH` unchanged."
         } else {
-            "5. SHOP RECOMMENDED DIRECTION (`build_hint`): Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop RECOMMENDED tab direction/tag + ENGLISH item name, e.g.:\n\
-   - \"Recommended -> Anti-AP (Magic Resist): Force of Nature\"\n\
-   - \"Recommended -> Anti-Healing: Mortal Reminder / Thornmail\"\n\
-   - \"Recommended -> Anti-Armor: Black Cleaver / Lord Dominik's Regards\"\n\
-   - \"Recommended -> Mobility / Waveclear: Stridebreaker / Dead Man's Plate\"\n\
-   - \"Recommended -> Survivability / Anti-Burst: Sterak's Gage / Zhonya's Hourglass\"\n\
-   - \"Recommended -> Crit / DPS: Phantom Dancer / Infinity Edge\"\n\
-   Leave `build_hint`: \"\" if no item guidance is needed on this tick."
+            "5. SHOP RECOMMENDED DIRECTION (`build_hint`) & FULL BUILD PATH (`build_path`):\n\
+   - `build_hint`: Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop RECOMMENDED direction + ENGLISH item name (e.g. \"Recommended -> Anti-AP (Magic Resist): Force of Nature\"). Leave `\"\"` if not recalling/buying this tick.\n\
+   - `build_path`: A 5-6 COMPLETED/MAJOR item roadmap in purchase order (like LoL Shop Recommended: Core 1, Tier-2 Boots, Core 2, Core 3, Situational 4-5 — NO starter items like Doran's or basic components). Use EXACT English completed item names and short English tags (`\"Core\"`, `\"Boots\"`, `\"Anti-AP\"`, `\"Anti-Heal\"`, `\"Anti-Armor\"`, `\"Survival\"`), e.g. `[{\"name\":\"Stridebreaker\",\"tag\":\"Core\"},{\"name\":\"Plated Steelcaps\",\"tag\":\"Boots\"}]`. ALWAYS output `build_path` on the FIRST turn (`MatchStart`) and whenever fed enemies / game state warrant adapting items; output `\"build_path\":[]` if keeping `CURRENT_BUILD_PATH` unchanged."
         };
 
         let chat_lang = if ui_lang.eq_ignore_ascii_case("en") {
@@ -457,7 +491,7 @@ RULES:\n\
 2. NEVER repeat raw announcements LoL already displays/plays (NO \"Dragon spawned\", \"An enemy died\", \"Turret destroyed\", \"You leveled up\", or raw HP/gold readouts). ONLY output the NEXT tactical action/decision the game does NOT tell the player.\n\
 3. Actively call out OPPORTUNITIES (dive/kill window, enemy jungler opposite side, free tower/plate, free Dragon/Baron, level 6/11/16 spike) AND dangers.\n\
 4. Reply STRICTLY as ONE raw JSON object (no markdown fences): \
-{{\"priority\":\"info|opportunity|warn|danger\",\"importance\":4,\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"is_macro\":false,\"request_tab\":false,\"goal_updates\":[{{\"id\":\"G1\",\"status\":\"completed|failed\",\"reason\":\"...\"}}]}}\n\
+{{\"priority\":\"info|opportunity|warn|danger\",\"importance\":4,\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"build_path\":[{{\"name\":\"...\",\"tag\":\"...\"}}],\"player_said\":\"\",\"is_macro\":false,\"request_tab\":false,\"goal_updates\":[{{\"id\":\"G1\",\"status\":\"completed|failed\",\"reason\":\"...\"}}]}}\n\
 {shop_hint_rule}\n\
 {tts_rule}\n\
 7. TAB REQUEST RULE: The app passively captures TAB whenever the player presses TAB naturally. Set `request_tab`:true ONLY when TAB is NONE/stale (>60s) OR you genuinely lack critical scoreboard info (objective timers, bounties, summoner/ult CDs) needed to make a decision. Do NOT set `request_tab`:true if TAB info is recent (<30s) and sufficient.\n\
@@ -593,6 +627,22 @@ RULES:\n\
         }
     }
 
+    if !current_build_path.is_empty() {
+        let bp_str = current_build_path
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                if b.tag.is_empty() {
+                    format!("{}. {}", i + 1, b.name)
+                } else {
+                    format!("{}. {} ({})", i + 1, b.name, b.tag)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" -> ");
+        parts.push(format!("CURRENT_BUILD_PATH: {bp_str}"));
+    }
+
     if !active_goals.is_empty() {
         let mut sorted: Vec<&StratCall> = active_goals.iter().collect();
         sorted.sort_by(|a, b| {
@@ -609,8 +659,100 @@ RULES:\n\
         parts.push(format!("ACTIVE_GOALS: {goals_str}"));
     }
 
+    if let Some(wav_path) = voice_audio_path {
+        let wav_str = wav_path.to_string_lossy();
+        parts.push(format!(
+            "PLAYER_VOICE_MESSAGE (HIGHEST PRIORITY): The player just spoke to you via Push-to-Talk. FIRST call `read_file` on `{wav_str}` to listen to the audio. Put a brief accurate transcript of what the player said in `player_said`. Directly answer their question in `tts` (natural spoken answer, 4-18 words, ALWAYS set `is_macro`:false so TTS speaks your full answer!) and put concise actionable details in `chat`. If they ask about items or changing the build, update `build_hint` and `build_path` accordingly."
+        ));
+    }
+
     parts.push("Respond with ONE JSON object now.".to_string());
     parts.join("\n")
+}
+
+pub async fn answer_voice_out_of_game(
+    model: &str,
+    wav_path: &Path,
+    ui_lang: &str,
+    game_lang: &str,
+    tts_lang: &str,
+) -> Result<(StratLlmPayload, u64), String> {
+    let started = Instant::now();
+    let wav_str = wav_path.to_string_lossy().to_string();
+    let voice_dir = crate::voice::voice_temp_dir();
+
+    let ui_lang_label = if ui_lang.eq_ignore_ascii_case("en") {
+        "ENGLISH"
+    } else {
+        "VIETNAMESE"
+    };
+    let tts_lang_label = if tts_lang.eq_ignore_ascii_case("en") {
+        "ENGLISH"
+    } else {
+        "VIETNAMESE"
+    };
+    let game_lang_label = if game_lang.eq_ignore_ascii_case("vi") {
+        "VIETNAMESE"
+    } else {
+        "ENGLISH"
+    };
+
+    let prompt = format!(
+        "You are LoL Coach assistant speaking with the player before/after a match.\n\
+FIRST call `read_file` on `{wav_str}` to listen to what the player said.\n\
+Respond directly in ONE raw JSON object (no markdown fences):\n\
+{{\"priority\":\"info\",\"importance\":3,\"tts\":\"natural spoken {tts_lang_label} answer (4-20 words)\",\"chat\":\"concise helpful {ui_lang_label} answer (use {game_lang_label} LoL item/spell names)\",\"build_hint\":\"\",\"build_path\":[],\"player_said\":\"brief transcript of what user said\",\"is_macro\":false,\"request_tab\":false,\"goal_updates\":[]}}\n\
+Respond with ONE JSON object now."
+    );
+
+    let mut cmd = Command::new("agy");
+    cmd.arg("-p")
+        .arg(&prompt)
+        .arg("--model")
+        .arg(model)
+        .arg("--effort")
+        .arg("low")
+        .arg("--output-format")
+        .arg("json")
+        .arg("--disable-slash-commands")
+        .arg("--dangerously-skip-permissions")
+        .arg("--add-dir")
+        .arg(&voice_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = tokio::time::timeout(Duration::from_secs(25), cmd.output())
+        .await
+        .map_err(|_| "Voice agy call timed out (25s)".to_string())?
+        .map_err(|e| format!("Failed to run voice agy: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Voice agy exited {}: {}", output.status, stderr));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: Value = serde_json::from_str(stdout.trim())
+        .map_err(|e| format!("Parse voice agy JSON failed: {e}"))?;
+
+    if envelope.get("status").and_then(|s| s.as_str()) != Some("SUCCESS") {
+        let err = envelope
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("voice query failed");
+        return Err(err.to_string());
+    }
+
+    let raw_resp = envelope
+        .get("response")
+        .and_then(|r| r.as_str())
+        .unwrap_or("");
+    let parsed = parse_strat_response(raw_resp, tts_lang.eq_ignore_ascii_case("vi"));
+    Ok((parsed, started.elapsed().as_millis() as u64))
 }
 
 fn default_importance_for_priority(priority: &str) -> u8 {
@@ -678,8 +820,10 @@ pub fn parse_strat_response(raw: &str, vietnamese_tts: bool) -> StratLlmPayload 
             short_chat
         },
         build_hint: String::new(),
+        build_path: Vec::new(),
         is_macro: true,
         request_tab: false,
+        player_said: String::new(),
         goal_updates: Vec::new(),
     }
 }
@@ -1124,5 +1268,20 @@ mod tests {
         assert_eq!(insight.strengths.len(), 1);
         assert!(md.contains("[A+]"));
         assert!(md.contains("Stridebreaker"));
+    }
+
+    #[test]
+    fn test_parse_strat_build_path_objects_and_strings() {
+        let raw_obj = r#"{"priority":"info","importance":3,"tts":"Đẩy lính","chat":"Đẩy cao lấy áp lực","build_hint":"","build_path":[{"name":"Stridebreaker","tag":"Core"},{"name":"Plated Steelcaps","tag":"Boots"},{"name":"Force of Nature","tag":"Anti-AP"},{"name":"Sterak's Gage","tag":"Survival"},{"name":"Dead Man's Plate","tag":"Mobility"},{"name":"Guardian Angel","tag":"Revive"},{"name":"Extra 7th","tag":"Drop"}],"is_macro":false,"request_tab":false,"goal_updates":[]}"#;
+        let parsed = parse_strat_response(raw_obj, true);
+        assert_eq!(parsed.build_path.len(), 6);
+        assert_eq!(parsed.build_path[0].name, "Stridebreaker");
+        assert_eq!(parsed.build_path[0].tag, "Core");
+
+        let raw_str = r#"{"priority":"info","tts":"ok","chat":"ok","build_path":["Stridebreaker","stridebreaker","Plated Steelcaps",""]}"#;
+        let parsed_str = parse_strat_response(raw_str, false);
+        assert_eq!(parsed_str.build_path.len(), 2);
+        assert_eq!(parsed_str.build_path[0].name, "Stridebreaker");
+        assert_eq!(parsed_str.build_path[1].name, "Plated Steelcaps");
     }
 }

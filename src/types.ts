@@ -71,6 +71,13 @@ export interface AppConfig {
   uiLanguage: "vi" | "en" | string;
   gameLanguage: "auto" | "en" | "vi" | string;
   ttsLanguage: "vi" | "en" | string;
+  voiceEnabled: boolean;
+  voicePttKey: string;
+}
+
+export interface BuildPathItem {
+  name: string;
+  tag: string;
 }
 
 export interface ItemSnapshot {
@@ -168,6 +175,7 @@ export interface StratCall {
   isMacro: boolean;
   latencyMs: number;
   conversationId?: string | null;
+  playerSaid?: string | null;
 }
 
 export interface TimelineCheckpoint {
@@ -249,6 +257,7 @@ export interface EngineStatus {
   overlayVisible: boolean;
   overlayLocked: boolean;
   detectedGameLanguage: "en" | "vi" | string;
+  voiceStatus: "idle" | "recording" | "thinking" | "error" | string;
   lastError?: string | null;
 }
 
@@ -261,5 +270,6 @@ export interface UiBootstrapState {
   lastMinimap: VisionInsight | null;
   lastTab: VisionInsight | null;
   latestBuildHint?: string | null;
+  buildPath: BuildPathItem[];
   summary: MatchSummary | null;
 }

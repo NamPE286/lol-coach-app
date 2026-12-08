@@ -23,6 +23,10 @@ pub struct AppConfig {
     pub game_language: String, // "auto" | "en" | "vi"
     #[serde(default = "default_tts_language")]
     pub tts_language: String, // "vi" | "en"
+    #[serde(default = "default_voice_enabled")]
+    pub voice_enabled: bool,
+    #[serde(default = "default_voice_ptt_key")]
+    pub voice_ptt_key: String,
 }
 
 fn default_tts_provider() -> String {
@@ -39,6 +43,18 @@ fn default_game_language() -> String {
 
 fn default_tts_language() -> String {
     "vi".to_string()
+}
+
+fn default_voice_enabled() -> bool {
+    true
+}
+
+fn default_voice_ptt_key() -> String {
+    "mouse3".to_string()
+}
+
+fn default_voice_status() -> String {
+    "idle".to_string()
 }
 
 fn default_detected_game_lang() -> String {
@@ -67,6 +83,8 @@ impl Default for AppConfig {
             ui_language: default_ui_language(),
             game_language: default_game_language(),
             tts_language: default_tts_language(),
+            voice_enabled: default_voice_enabled(),
+            voice_ptt_key: default_voice_ptt_key(),
         }
     }
 }
@@ -333,6 +351,8 @@ pub struct StratCall {
     pub is_macro: bool,
     pub latency_ms: u64,
     pub conversation_id: Option<String>,
+    #[serde(default)]
+    pub player_said: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -435,6 +455,8 @@ pub struct EngineStatus {
     pub overlay_locked: bool,
     #[serde(default = "default_detected_game_lang")]
     pub detected_game_language: String,
+    #[serde(default = "default_voice_status")]
+    pub voice_status: String, // "idle" | "recording" | "thinking" | "error"
     pub last_error: Option<String>,
 }
 
@@ -451,9 +473,18 @@ impl Default for EngineStatus {
             overlay_visible: false,
             overlay_locked: true,
             detected_game_language: default_detected_game_lang(),
+            voice_status: default_voice_status(),
             last_error: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildPathItem {
+    pub name: String,
+    #[serde(default)]
+    pub tag: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -467,5 +498,7 @@ pub struct UiBootstrapState {
     pub last_minimap: Option<VisionInsight>,
     pub last_tab: Option<VisionInsight>,
     pub latest_build_hint: Option<String>,
+    #[serde(default)]
+    pub build_path: Vec<BuildPathItem>,
     pub summary: Option<MatchSummary>,
 }

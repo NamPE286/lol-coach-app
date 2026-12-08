@@ -23,6 +23,7 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
 msedge-tts = "0.4.1"
+cpal = "0.15.3"
 rodio = { version = "0.20.1", default-features = false, features = ["symphonia-mp3"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 windows = { version = "0.58", features = [

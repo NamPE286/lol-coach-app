@@ -7,6 +7,16 @@ export interface DDragonItem {
   id: number;
   name: string;
   lower: string;
+  normalized: string;
+}
+
+export function normalizeItemKey(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
 }
 
 interface DDragonStore {
@@ -75,7 +85,7 @@ function indexItemsIntoMap(
     const existing = catalogMap.get(lower);
     if (!existing || score > existing.score) {
       catalogMap.set(lower, {
-        item: { id, name, lower },
+        item: { id, name, lower, normalized: normalizeItemKey(name) },
         score,
       });
     }
@@ -178,6 +188,25 @@ export function matchItemsInText(
   return found;
 }
 
+export function findItemByName(
+  name: string | null | undefined,
+  catalog: DDragonItem[]
+): ItemSnapshot | null {
+  if (!name || catalog.length === 0) return null;
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  const exactLower = catalog.find((it) => it.lower === lower);
+  if (exactLower) return { id: exactLower.id, name: exactLower.name };
+  const norm = normalizeItemKey(trimmed);
+  if (norm) {
+    const exactNorm = catalog.find((it) => it.normalized === norm);
+    if (exactNorm) return { id: exactNorm.id, name: exactNorm.name };
+  }
+  const fuzzy = matchItemsInText(trimmed, catalog, 1);
+  return fuzzy[0] ?? null;
+}
+
 export function useDDragon() {
   const [store, setStore] = useState<DDragonStore>(cachedStore);
 
@@ -197,6 +226,8 @@ export function useDDragon() {
     championMap: store.championMap,
     findItems: (text: string | null | undefined, maxItems = 4) =>
       matchItemsInText(text, store.catalog, maxItems),
+    findItemByName: (name: string | null | undefined) =>
+      findItemByName(name, store.catalog),
     getChampionIcon: (name: string | null | undefined) =>
       getChampionIconUrl(name, store.version, store.championMap),
   };

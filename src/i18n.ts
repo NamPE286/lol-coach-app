@@ -92,14 +92,18 @@ export function getUiStrings(lang: string | undefined) {
       ? "Major Objectives & Minute Timeline"
       : "Mục tiêu lớn & Tiến trình từng phút",
     eventsChronologyTitle: en ? "Match Events Log" : "Diễn biến trận đấu",
-    // Overlay
-    dragToMove: en
-      ? "DRAG HERE TO MOVE OVERLAY"
-      : "GIỮ & KÉO ĐỂ DI CHUYỂN OVERLAY",
+    // Overlay & Build Path
+    dragToMove: en ? "DRAG TO MOVE" : "KÉO ĐỂ DI CHUYỂN",
     lockOverlayBtn: en ? "Lock" : "Khóa",
     resetPosBtn: en ? "Reset" : "Mặc định",
     moveOverlayLabel: en ? "Move" : "Di chuyển",
     lockOverlayLabel: en ? "Lock" : "Khóa lại",
+    overlayTabTooltip: en
+      ? "Preview / Pin Overlay (auto-shows while holding TAB in-game)"
+      : "Xem trước / Ghim Overlay (mặc định tự hiện khi giữ TAB trong trận)",
+    buildPathTitle: en ? "RECOMMENDED BUILD PATH" : "LỘ TRÌNH LÊN ĐỒ",
+    nextItemBadge: en ? "NEXT" : "TIẾP",
+    ownedItemBadge: en ? "OWNED" : "ĐÃ CÓ",
     questsTitle: en ? "TOP QUESTS" : "MỤC TIÊU HÀNG ĐẦU",
     pressTabOverlay: en ? "PRESS TAB FOR COACH (5s)" : "BẤM TAB GIÙM COACH (5s)",
     overlayWatching: en ? "LC · COACHING MATCH" : "LC · ĐANG THEO DÕI TRẬN",
@@ -107,6 +111,19 @@ export function getUiStrings(lang: string | undefined) {
     switchBorderlessShort: en
       ? "Switch LoL to Borderless"
       : "Chuyển LoL sang Borderless",
+    // Voice Push-to-Talk
+    sectionVoice: en
+      ? "Voice Chat with Coach (Push-to-Talk)"
+      : "Đàm thoại với Coach (Push-to-Talk)",
+    enableVoice: en ? "Enable Voice Chat (PTT)" : "Bật nói chuyện với Coach (PTT)",
+    pttKeyLabel: en ? "Push-to-Talk Keybind" : "Phím giữ để nói (PTT)",
+    pressKeyToBind: en
+      ? "Press any key or mouse button... (Esc to cancel)"
+      : "Nhấn phím hoặc nút chuột bất kỳ... (Esc hủy)",
+    clickToBind: en ? "Click to bind" : "Nhấn để gán phím",
+    voiceRecording: en ? "Listening..." : "Đang nghe...",
+    voiceThinking: en ? "Coach replying..." : "Coach đang trả lời...",
+    youSaidLabel: en ? "You" : "Bạn",
     // Settings
     settingsTitle: en ? "Hextech Coach Settings" : "Cài đặt Hextech Coach",
     sectionLanguages: en ? "Language Settings" : "Cài đặt Ngôn ngữ",

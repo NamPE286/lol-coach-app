@@ -194,14 +194,22 @@ pub fn detect_lol_window() -> LolWindowInfo {
     }
 }
 
-/// Computes an unobtrusive HUD-safe top-left overlay rect inside the LoL window.
-/// Sized cleanly for top 3 active quests without covering minimap, ability bar, or center screen.
+/// Computes a TAB-safe left-gutter overlay rect inside the LoL window.
+/// LoL scales its centered TAB scoreboard proportionally to screen height (~1.04 * lh wide),
+/// so placing the overlay strictly left of `(lw - 1.04 * lh) / 2` guarantees zero overlap
+/// with the TAB scoreboard while fitting both Build Path (6 major items) and Top 3 Quests.
 pub fn compute_overlay_rect(lol: &LolWindowInfo) -> (i32, i32, u32, u32) {
     let lw = lol.width.max(1024) as f64;
     let lh = lol.height.max(600) as f64;
-    let w = (lw * 0.24).round().clamp(360.0, 500.0) as u32;
-    let h = (lh * 0.34).round().clamp(290.0, 390.0) as u32;
-    let x = lol.x + (lw * 0.015).round() as i32;
+    let pad_x = (lw * 0.008).round().clamp(8.0, 20.0);
+    let tab_width_est = lh * 1.04;
+    let left_gutter = ((lw - tab_width_est) / 2.0).max(0.0);
+    let gap_before_tab = 12.0;
+    let w = (left_gutter - pad_x - gap_before_tab)
+        .clamp(240.0, 430.0)
+        .round() as u32;
+    let h = (lh * 0.56).round().clamp(380.0, 600.0) as u32;
+    let x = lol.x + pad_x as i32;
     let y = lol.y + (lh * 0.13).round() as i32;
     (x, y, w, h)
 }
@@ -379,7 +387,8 @@ mod tests {
             is_minimized: false,
         };
         let (x1, y1, w1, h1) = compute_overlay_rect(&win_1080);
-        assert_eq!((x1, y1, w1, h1), (29, 140, 461, 367));
+        assert_eq!((x1, y1, w1, h1), (15, 140, 371, 600));
+        assert!(x1 + w1 as i32 <= 398);
 
         let win_1440_second_mon = LolWindowInfo {
             found: true,
@@ -391,10 +400,34 @@ mod tests {
             is_minimized: false,
         };
         let (x2, y2, w2, h2) = compute_overlay_rect(&win_1440_second_mon);
-        assert_eq!(x2, 1920 + 38);
-        assert_eq!(y2, 120 + 187);
-        assert_eq!(w2, 500); // clamped max width
-        assert_eq!(h2, 390); // clamped max height
+        assert_eq!((x2, y2, w2, h2), (1940, 307, 430, 600));
+        assert!((x2 - 1920) + w2 as i32 <= 531);
+
+        let win_720 = LolWindowInfo {
+            found: true,
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 720,
+            window_mode: "windowed".into(),
+            is_minimized: false,
+        };
+        let (x3, y3, w3, h3) = compute_overlay_rect(&win_720);
+        assert_eq!((x3, y3, w3, h3), (10, 94, 244, 403));
+        assert!(x3 + w3 as i32 <= 265);
+
+        let win_1200 = LolWindowInfo {
+            found: true,
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1200,
+            window_mode: "borderless".into(),
+            is_minimized: false,
+        };
+        let (x4, y4, w4, h4) = compute_overlay_rect(&win_1200);
+        assert_eq!((x4, y4, w4, h4), (15, 156, 309, 600));
+        assert!(x4 + w4 as i32 <= 336);
     }
 
     #[test]

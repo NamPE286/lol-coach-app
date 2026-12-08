@@ -4,21 +4,23 @@ use crate::input::{
     now_epoch_ms, should_prompt_for_tab, LiveActionState, TabTrigger,
 };
 use crate::llm::{
-    analyze_vision_stateless, build_strat_prompt, generate_post_match_insight,
-    parse_strat_response, MatchConversation, StratLlmPayload,
+    analyze_vision_stateless, answer_voice_out_of_game, build_strat_prompt,
+    generate_post_match_insight, parse_strat_response, MatchConversation, StratLlmPayload,
 };
 use crate::lol_api::{build_lol_http_client, fetch_live_game, normalize_snapshot};
 use crate::models::{
-    AppConfig, EngineStatus, LolWindowInfo, MatchSnapshot, MatchSummary, StratCall,
+    AppConfig, BuildPathItem, EngineStatus, LolWindowInfo, MatchSnapshot, MatchSummary, StratCall,
     TimelineCheckpoint, TrackedEvent, UiBootstrapState, VisionInsight,
 };
 use crate::tts::TtsEngine;
+use crate::voice;
 use crate::window_tracker::{
-    detect_language_from_items, detect_lol_game_language, detect_lol_window,
-    position_overlay_for_lol,
+    apply_overlay_win32_style, detect_language_from_items, detect_lol_game_language,
+    detect_lol_window, position_overlay_for_lol,
 };
 use chrono::Local;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -33,6 +35,7 @@ use uuid::Uuid;
 pub struct StratSignal {
     pub trigger: String,
     pub events: Vec<TrackedEvent>,
+    pub voice_audio_path: Option<PathBuf>,
 }
 
 pub struct SharedCoachState {
@@ -44,6 +47,7 @@ pub struct SharedCoachState {
     pub last_minimap: RwLock<Option<VisionInsight>>,
     pub last_tab: RwLock<Option<VisionInsight>>,
     pub latest_build_hint: RwLock<Option<String>>,
+    pub build_path: RwLock<Vec<BuildPathItem>>,
     pub timeline: RwLock<Vec<TimelineCheckpoint>>,
     pub vision_notes: RwLock<Vec<String>>,
     pub last_ended_vision_notes: RwLock<Vec<String>>,
@@ -75,6 +79,7 @@ impl SharedCoachState {
             last_minimap: RwLock::new(None),
             last_tab: RwLock::new(None),
             latest_build_hint: RwLock::new(None),
+            build_path: RwLock::new(Vec::new()),
             timeline: RwLock::new(Vec::new()),
             vision_notes: RwLock::new(Vec::new()),
             last_ended_vision_notes: RwLock::new(Vec::new()),
@@ -99,6 +104,7 @@ impl SharedCoachState {
             last_minimap: self.last_minimap.read().await.clone(),
             last_tab: self.last_tab.read().await.clone(),
             latest_build_hint: self.latest_build_hint.read().await.clone(),
+            build_path: self.build_path.read().await.clone(),
             summary: self.summary.read().await.clone(),
         }
     }
@@ -269,6 +275,20 @@ pub async fn run_post_match_insight_task(app: AppHandle, state: Arc<SharedCoachS
     }
 }
 
+pub fn compute_overlay_should_show(
+    overlay_enabled: bool,
+    locked: bool,
+    manual_show: bool,
+    in_game: bool,
+    lol_minimized: bool,
+    tab_held: bool,
+) -> bool {
+    if !locked || manual_show {
+        return true;
+    }
+    overlay_enabled && in_game && !lol_minimized && tab_held
+}
+
 fn emit_status(app: &AppHandle, status: &EngineStatus) {
     let _ = app.emit("lol:engine_status", status.clone());
 }
@@ -314,7 +334,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
 
     let app_tab = app.clone();
     let state_tab = state.clone();
-    let (tab_trigger, mut tab_rx, mut action_rx) = TabTrigger::spawn(state.tts.clone(), move |tab_st| {
+    let (tab_trigger, mut tab_rx, mut action_rx, mut tab_held_rx, mut ptt_rx) =
+        TabTrigger::spawn(state.tts.clone(), move |tab_st| {
         let app_c = app_tab.clone();
         let state_c = state_tab.clone();
         let tab_st_owned = tab_st.to_string();
@@ -325,7 +346,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         });
     });
     let tab_trigger = Arc::new(tab_trigger);
-    tab_trigger.set_vision_enabled(state.config.read().await.vision_enabled);
+    {
+        let init_cfg = state.config.read().await.clone();
+        tab_trigger.set_vision_enabled(init_cfg.vision_enabled);
+        tab_trigger.set_voice_config(init_cfg.voice_enabled, &init_cfg.voice_ptt_key);
+    }
     *state.tab_trigger.write().await = Some(tab_trigger.clone());
 
     let (match_end_tx, mut match_end_rx) = mpsc::unbounded_channel::<MatchSnapshot>();
@@ -353,6 +378,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             tick_count += 1;
             let cfg = state_api.config.read().await.clone();
             tab_trigger_api.set_vision_enabled(cfg.vision_enabled);
+            tab_trigger_api.set_voice_config(cfg.voice_enabled, &cfg.voice_ptt_key);
 
             // Periodically detect LoL window rect & resolution (plus on first tick)
             let mut lol_win_changed = false;
@@ -387,6 +413,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         *state_api.last_minimap.write().await = None;
                         *state_api.last_tab.write().await = None;
                         *state_api.latest_build_hint.write().await = None;
+                        state_api.build_path.write().await.clear();
+                        let _ = app_api.emit("lol:build_path", Vec::<BuildPathItem>::new());
                         last_tab_prompt = Instant::now();
                         last_checkpoint_secs = 0;
 
@@ -409,39 +437,52 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         let _ = strat_tx_api.send(StratSignal {
                             trigger: "MatchStart".to_string(),
                             events: vec![],
+                            voice_audio_path: None,
                         });
                     }
 
-                    // Keep overlay auto-positioned to match live LoL window & resolution
-                    let overlay_should_sync = cfg.overlay_enabled
-                        && (entered_match || lol_win_changed || tick_count % 4 == 0);
+                    // Pre-position overlay silently for TAB-safe left gutter, and show ONLY when TAB is held (or unlocked/pinned)
+                    let locked = state_api.overlay_locked.load(Ordering::Relaxed);
+                    let manual_show = state_api.overlay_manual_show.load(Ordering::Relaxed);
+                    let custom_pos = state_api.overlay_custom_position.load(Ordering::Relaxed);
+                    let tab_held = tab_trigger_api.is_tab_held();
+                    let lol_minimized = last_lol_win
+                        .as_ref()
+                        .map(|w| w.found && w.is_minimized)
+                        .unwrap_or(false);
+                    let should_show = compute_overlay_should_show(
+                        cfg.overlay_enabled,
+                        locked,
+                        manual_show,
+                        true,
+                        lol_minimized,
+                        tab_held,
+                    );
                     let mut overlay_vis_state = state_api.status.read().await.overlay_visible;
-                    if cfg.overlay_enabled {
-                        if let (Some(overlay), Some(ref win_info)) =
-                            (app_api.get_webview_window("overlay"), &last_lol_win)
-                        {
-                            if win_info.found && win_info.is_minimized {
-                                let _ = overlay.hide();
-                                overlay_vis_state = false;
-                            } else if overlay_should_sync {
-                                let locked = state_api.overlay_locked.load(Ordering::Relaxed);
-                                let custom_pos =
-                                    state_api.overlay_custom_position.load(Ordering::Relaxed);
+                    if let Some(overlay) = app_api.get_webview_window("overlay") {
+                        if let Some(ref win_info) = last_lol_win {
+                            if entered_match || lol_win_changed || (should_show && tick_count % 4 == 0)
+                            {
                                 position_overlay_for_lol(
                                     &overlay,
                                     win_info,
                                     locked,
                                     custom_pos,
-                                    true,
+                                    should_show,
                                 );
-                                overlay_vis_state = true;
                             }
                         }
-                    } else if overlay_vis_state {
-                        if let Some(overlay) = app_api.get_webview_window("overlay") {
+                        if !should_show && overlay_vis_state {
                             let _ = overlay.hide();
+                            overlay_vis_state = false;
+                        } else if should_show && !overlay_vis_state {
+                            if last_lol_win.is_none() {
+                                apply_overlay_win32_style(&overlay, locked, true);
+                            }
+                            overlay_vis_state = true;
+                        } else if !should_show {
+                            overlay_vis_state = false;
                         }
-                        overlay_vis_state = false;
                     }
 
                     if lol_win_changed
@@ -516,6 +557,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                     .collect::<Vec<_>>()
                                     .join("+"),
                                 events: new_events,
+                                voice_audio_path: None,
                             });
                         }
                     }
@@ -576,7 +618,9 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         tab_trigger_api.disarm();
                         tab_trigger_api.reset_capture_history();
                         tab_trigger_api.reset_action_state();
-                        if !state_api.overlay_manual_show.load(Ordering::Relaxed) {
+                        let locked = state_api.overlay_locked.load(Ordering::Relaxed);
+                        let manual_show = state_api.overlay_manual_show.load(Ordering::Relaxed);
+                        if locked && !manual_show {
                             if let Some(overlay) = app_api.get_webview_window("overlay") {
                                 let _ = overlay.hide();
                             }
@@ -588,7 +632,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         st.phase = "ended".to_string();
                         st.tab_status = "idle".to_string();
                         st.lol_window = last_lol_win.clone();
-                        if !state_api.overlay_manual_show.load(Ordering::Relaxed) {
+                        if locked && !manual_show {
                             st.overlay_visible = false;
                         }
                         emit_status(&app_api, &st);
@@ -705,7 +749,229 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 let _ = strat_tx_act.send(StratSignal {
                     trigger: format!("Keystroke{}", act.kind),
                     events: vec![ev],
+                    voice_audio_path: None,
                 });
+            }
+        }
+    });
+
+    // ---------- Task 1c: TAB-Held Overlay Visibility Controller ----------
+    let app_tab_ov = app.clone();
+    let state_tab_ov = state.clone();
+    let h_tab_overlay = tokio::spawn(async move {
+        while let Some(held) = tab_held_rx.recv().await {
+            if !state_tab_ov.status.read().await.running {
+                break;
+            }
+            let overlay_enabled = state_tab_ov.config.read().await.overlay_enabled;
+            let locked = state_tab_ov.overlay_locked.load(Ordering::Relaxed);
+            let manual_show = state_tab_ov.overlay_manual_show.load(Ordering::Relaxed);
+            let custom_pos = state_tab_ov.overlay_custom_position.load(Ordering::Relaxed);
+            let (in_game, lol_win) = {
+                let st = state_tab_ov.status.read().await;
+                (st.phase == "in_game", st.lol_window.clone())
+            };
+            let lol_minimized = lol_win
+                .as_ref()
+                .map(|w| w.found && w.is_minimized)
+                .unwrap_or(false);
+            let should_show = compute_overlay_should_show(
+                overlay_enabled,
+                locked,
+                manual_show,
+                in_game,
+                lol_minimized,
+                held,
+            );
+            if let Some(overlay) = app_tab_ov.get_webview_window("overlay") {
+                if should_show {
+                    if let Some(ref w) = lol_win {
+                        position_overlay_for_lol(&overlay, w, locked, custom_pos, true);
+                    } else {
+                        apply_overlay_win32_style(&overlay, locked, true);
+                    }
+                } else {
+                    let _ = overlay.hide();
+                }
+            }
+            let mut st = state_tab_ov.status.write().await;
+            if st.overlay_visible != should_show {
+                st.overlay_visible = should_show;
+                emit_status(&app_tab_ov, &st);
+            }
+        }
+    });
+
+    // ---------- Task 1d: Push-to-Talk Voice Chat Worker ----------
+    let app_voice = app.clone();
+    let state_voice = state.clone();
+    let strat_tx_voice = strat_tx.clone();
+    let h_voice = tokio::spawn(async move {
+        let mut active_rec: Option<voice::RecordingHandle> = None;
+        while let Some(pressed) = ptt_rx.recv().await {
+            if !state_voice.status.read().await.running {
+                break;
+            }
+            if pressed {
+                if active_rec.is_some() {
+                    continue;
+                }
+                state_voice.tts.stop_current();
+                match tokio::task::spawn_blocking(voice::start_recording).await {
+                    Ok(Ok(handle)) => {
+                        active_rec = Some(handle);
+                        let mut st = state_voice.status.write().await;
+                        st.voice_status = "recording".to_string();
+                        emit_status(&app_voice, &st);
+                    }
+                    Ok(Err(err)) => {
+                        let mut st = state_voice.status.write().await;
+                        st.voice_status = "error".to_string();
+                        st.last_error = Some(err);
+                        emit_status(&app_voice, &st);
+                    }
+                    Err(e) => {
+                        let mut st = state_voice.status.write().await;
+                        st.voice_status = "error".to_string();
+                        st.last_error = Some(e.to_string());
+                        emit_status(&app_voice, &st);
+                    }
+                }
+            } else if let Some(handle) = active_rec.take() {
+                match tokio::task::spawn_blocking(move || voice::stop_recording(handle)).await {
+                    Ok(Ok(Some((wav_path, _dur_ms)))) => {
+                        {
+                            let mut st = state_voice.status.write().await;
+                            st.voice_status = "thinking".to_string();
+                            emit_status(&app_voice, &st);
+                        }
+                        let is_in_game = state_voice
+                            .snapshot
+                            .read()
+                            .await
+                            .as_ref()
+                            .map(|s| s.in_game)
+                            .unwrap_or(false);
+                        if is_in_game {
+                            let _ = strat_tx_voice.send(StratSignal {
+                                trigger: "VoiceChat".to_string(),
+                                events: vec![],
+                                voice_audio_path: Some(wav_path),
+                            });
+                        } else {
+                            let app_o = app_voice.clone();
+                            let state_o = state_voice.clone();
+                            tokio::spawn(async move {
+                                let cfg = state_o.config.read().await.clone();
+                                let detected_lang =
+                                    state_o.status.read().await.detected_game_language.clone();
+                                let effective_game_lang =
+                                    if cfg.game_language.eq_ignore_ascii_case("auto") {
+                                        detected_lang
+                                    } else {
+                                        cfg.game_language.clone()
+                                    };
+                                let res = answer_voice_out_of_game(
+                                    &cfg.strat_model,
+                                    &wav_path,
+                                    &cfg.ui_language,
+                                    &effective_game_lang,
+                                    &cfg.tts_language,
+                                )
+                                .await;
+                                match res {
+                                    Ok((parsed, latency_ms)) => {
+                                        if !parsed.tts.trim().is_empty() {
+                                            state_o.tts.speak_async_with_ttl(
+                                                parsed.tts.clone(),
+                                                true,
+                                                12_000,
+                                            );
+                                        }
+                                        if !parsed.build_path.is_empty() {
+                                            *state_o.build_path.write().await =
+                                                parsed.build_path.clone();
+                                            let _ = app_o.emit(
+                                                "lol:build_path",
+                                                parsed.build_path.clone(),
+                                            );
+                                        }
+                                        let clean_hint = parsed.build_hint.trim().to_string();
+                                        let build_hint_opt = if clean_hint.is_empty() {
+                                            None
+                                        } else {
+                                            *state_o.latest_build_hint.write().await =
+                                                Some(clean_hint.clone());
+                                            Some(clean_hint)
+                                        };
+                                        let player_said = {
+                                            let t = parsed.player_said.trim().to_string();
+                                            if t.is_empty() { None } else { Some(t) }
+                                        };
+                                        let synced_list = {
+                                            let mut log = state_o.strats.write().await;
+                                            let seq = log.len() + 1;
+                                            let call = StratCall {
+                                                id: Uuid::new_v4().to_string(),
+                                                short_id: format!("V{seq}"),
+                                                importance: parsed.importance.clamp(1, 5),
+                                                status: "completed".to_string(),
+                                                status_reason: None,
+                                                created_game_secs: 0,
+                                                game_time: "--:--".to_string(),
+                                                timestamp: Local::now()
+                                                    .format("%H:%M:%S")
+                                                    .to_string(),
+                                                trigger: "VoiceChat".to_string(),
+                                                priority: parsed.priority,
+                                                tts: parsed.tts,
+                                                chat: parsed.chat,
+                                                build_hint: build_hint_opt,
+                                                is_macro: false,
+                                                latency_ms,
+                                                conversation_id: None,
+                                                player_said,
+                                            };
+                                            log.insert(0, call.clone());
+                                            if log.len() > 60 {
+                                                log.truncate(60);
+                                            }
+                                            let _ = app_o.emit("lol:strat", call);
+                                            log.clone()
+                                        };
+                                        let _ = app_o.emit("lol:strats_sync", synced_list);
+                                        let mut st = state_o.status.write().await;
+                                        st.voice_status = "idle".to_string();
+                                        st.last_error = None;
+                                        emit_status(&app_o, &st);
+                                    }
+                                    Err(err) => {
+                                        let mut st = state_o.status.write().await;
+                                        st.voice_status = "idle".to_string();
+                                        st.last_error = Some(err);
+                                        emit_status(&app_o, &st);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    Ok(Ok(None)) => {
+                        let mut st = state_voice.status.write().await;
+                        st.voice_status = "idle".to_string();
+                        emit_status(&app_voice, &st);
+                    }
+                    Ok(Err(err)) => {
+                        let mut st = state_voice.status.write().await;
+                        st.voice_status = "idle".to_string();
+                        st.last_error = Some(err);
+                        emit_status(&app_voice, &st);
+                    }
+                    Err(_) => {
+                        let mut st = state_voice.status.write().await;
+                        st.voice_status = "idle".to_string();
+                        emit_status(&app_voice, &st);
+                    }
+                }
             }
         }
     });
@@ -798,6 +1064,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                     let _ = strat_tx_vis.send(StratSignal {
                                         trigger: "MinimapInsight".to_string(),
                                         events: vec![],
+                                        voice_audio_path: None,
                                     });
                                 }
                             }
@@ -877,6 +1144,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                             "TabPassiveInsight".to_string()
                         },
                         events: vec![],
+                        voice_audio_path: None,
                     });
                 }
             }
@@ -921,13 +1189,18 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     // Coalesce any burst of signals queued simultaneously
                     let mut merged_events = sig.events;
                     let mut triggers = vec![sig.trigger];
+                    let mut merged_voice = sig.voice_audio_path;
                     while let Ok(more) = strat_rx.try_recv() {
                         triggers.push(more.trigger);
                         merged_events.extend(more.events);
+                        if more.voice_audio_path.is_some() {
+                            merged_voice = more.voice_audio_path;
+                        }
                     }
                     pending_trigger = Some(StratSignal {
                         trigger: triggers.join(" | "),
                         events: merged_events,
+                        voice_audio_path: merged_voice,
                     });
                 }
                 Some(last_snap) = match_end_rx.recv() => {
@@ -938,6 +1211,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         pending_trigger = Some(StratSignal {
                             trigger: format!("Periodic{}s", periodic_secs),
                             events: vec![],
+                            voice_audio_path: None,
                         });
                     }
                 }
@@ -1077,6 +1351,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     .cloned()
                     .collect()
             };
+            let current_build_path = state_strat.build_path.read().await.clone();
+            let is_voice = sig.voice_audio_path.is_some();
             let prompt_snap = snap.clone();
             let prompt = build_strat_prompt(
                 is_first_turn,
@@ -1087,8 +1363,10 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 tab.as_ref(),
                 tab_age_secs,
                 &active_goals,
+                &current_build_path,
                 action_summary.as_deref(),
                 latency_note.as_deref(),
+                sig.voice_audio_path.as_deref(),
                 &cfg.ui_language,
                 &effective_game_lang,
                 &cfg.tts_language,
@@ -1115,27 +1393,46 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
 
                     let parsed = parse_strat_response(&turn.response, vi_tts);
 
-                    // Reconcile & interpolate LLM advice against LIVE state after turn latency
+                    // Reconcile & interpolate LLM advice against LIVE state after turn latency (skip overwrite for direct Voice Q&A)
                     let latest_snap = state_strat
                         .snapshot
                         .read()
                         .await
                         .clone()
                         .unwrap_or_else(|| prompt_snap.clone());
-                    let live_actions = tab_trigger_strat.action_state();
-                    let reconciled = reconcile_strat_with_live_state(
-                        &parsed,
-                        &prompt_snap,
-                        &latest_snap,
-                        &live_actions,
-                        now_epoch_ms(),
-                        vi_tts,
-                    );
+                    let reconciled = if is_voice {
+                        ReconciledStrat {
+                            priority: parsed.priority.clone(),
+                            importance: parsed.importance,
+                            tts: parsed.tts.clone(),
+                            chat: parsed.chat.clone(),
+                            suppress_tts: false,
+                            initial_status: "pending".to_string(),
+                            status_reason: None,
+                            mark_pending_recalls_done: false,
+                        }
+                    } else {
+                        let live_actions = tab_trigger_strat.action_state();
+                        reconcile_strat_with_live_state(
+                            &parsed,
+                            &prompt_snap,
+                            &latest_snap,
+                            &live_actions,
+                            now_epoch_ms(),
+                            vi_tts,
+                        )
+                    };
 
                     let urgent_tts =
-                        matches!(reconciled.priority.as_str(), "danger" | "opportunity");
+                        is_voice || matches!(reconciled.priority.as_str(), "danger" | "opportunity");
                     if !reconciled.suppress_tts && !reconciled.tts.trim().is_empty() {
-                        let ttl = if urgent_tts { 4000 } else { 7000 };
+                        let ttl = if is_voice {
+                            12_000
+                        } else if urgent_tts {
+                            4000
+                        } else {
+                            7000
+                        };
                         state_strat
                             .tts
                             .speak_async_with_ttl(reconciled.tts.clone(), urgent_tts, ttl);
@@ -1161,6 +1458,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         Some(clean_hint)
                     };
 
+                    if !parsed.build_path.is_empty() {
+                        *state_strat.build_path.write().await = parsed.build_path.clone();
+                        let _ = app_strat.emit("lol:build_path", parsed.build_path.clone());
+                    }
+
                     goal_seq += 1;
                     let call = StratCall {
                         id: Uuid::new_v4().to_string(),
@@ -1180,14 +1482,23 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         },
                         chat: reconciled.chat,
                         build_hint: build_hint_opt,
-                        is_macro: parsed.is_macro,
+                        is_macro: if is_voice { false } else { parsed.is_macro },
                         latency_ms: turn.latency_ms,
                         conversation_id: saved_cid.clone(),
+                        player_said: if is_voice {
+                            let t = parsed.player_said.trim().to_string();
+                            if t.is_empty() { None } else { Some(t) }
+                        } else {
+                            None
+                        },
                     };
 
                     {
                         let mut st = state_strat.status.write().await;
                         st.agy_busy = false;
+                        if is_voice {
+                            st.voice_status = "idle".to_string();
+                        }
                         st.conversation_id = saved_cid.clone();
                         st.last_error = None;
                         emit_status(&app_strat, &st);
@@ -1242,6 +1553,9 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     }
                     let mut st = state_strat.status.write().await;
                     st.agy_busy = false;
+                    if is_voice {
+                        st.voice_status = "idle".to_string();
+                    }
                     st.last_error = Some(e);
                     emit_status(&app_strat, &st);
                 }
@@ -1253,7 +1567,15 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         }
     });
 
-    *state.worker_handles.write().await = vec![h_api, h_act, h_vis, h_tab_proc, h_strat];
+    *state.worker_handles.write().await = vec![
+        h_api,
+        h_act,
+        h_tab_overlay,
+        h_voice,
+        h_vis,
+        h_tab_proc,
+        h_strat,
+    ];
     Ok(())
 }
 
@@ -1455,8 +1777,10 @@ mod tests {
             tts: "Biến về ngay".into(),
             chat: "Máu thấp, biến về mua đồ".into(),
             build_hint: "Recommended -> Mobility: Stridebreaker".into(),
+            build_path: vec![],
             is_macro: false,
             request_tab: false,
+            player_said: String::new(),
             goal_updates: vec![],
         };
         let rec = reconcile_strat_with_live_state(
@@ -1482,8 +1806,10 @@ mod tests {
             tts: "Băng trụ ngay".into(),
             chat: "Băng trụ Rumble".into(),
             build_hint: String::new(),
+            build_path: vec![],
             is_macro: false,
             request_tab: false,
+            player_said: String::new(),
             goal_updates: vec![],
         };
         let rec_dead = reconcile_strat_with_live_state(
@@ -1509,6 +1835,19 @@ mod tests {
         assert_eq!(rec_low.priority, "danger");
         assert_eq!(rec_low.importance, 5);
         assert_eq!(rec_low.tts, "Máu yếu rồi, lùi ngay!");
+    }
+
+    #[test]
+    fn test_compute_overlay_should_show_tab_only_and_move_mode() {
+        // Locked & not manually pinned: show ONLY when overlay enabled, in game, not minimized, TAB held
+        assert!(!compute_overlay_should_show(true, true, false, true, false, false));
+        assert!(compute_overlay_should_show(true, true, false, true, false, true));
+        assert!(!compute_overlay_should_show(true, true, false, true, true, true));
+        assert!(!compute_overlay_should_show(true, true, false, false, false, true));
+        assert!(!compute_overlay_should_show(false, true, false, true, false, true));
+        // Move mode (!locked) or manual pin always shows
+        assert!(compute_overlay_should_show(false, false, false, false, false, false));
+        assert!(compute_overlay_should_show(true, true, true, true, false, false));
     }
 }
 

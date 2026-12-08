@@ -1,7 +1,7 @@
 import React from "react";
 import { Coins, Heart, Eye, RefreshCw } from "lucide-react";
-import type { MatchSnapshot, VisionInsight } from "../types";
-import { BuildHintBadge, ItemIconRow } from "./ItemIcon";
+import type { BuildPathItem, MatchSnapshot, VisionInsight } from "../types";
+import { BuildHintBadge, BuildPathGrid, ItemIconRow } from "./ItemIcon";
 import { ChampionAvatar } from "./ChampionAvatar";
 import { getUiStrings } from "../i18n";
 
@@ -9,6 +9,7 @@ interface HeroStatusCardProps {
   snapshot: MatchSnapshot | null;
   lastMinimap: VisionInsight | null;
   latestBuildHint?: string | null;
+  buildPath?: BuildPathItem[];
   uiLanguage: string;
   onTestMinimap: () => void;
 }
@@ -17,6 +18,7 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
   snapshot,
   lastMinimap,
   latestBuildHint,
+  buildPath = [],
   uiLanguage,
   onTestMinimap,
 }) => {
@@ -110,10 +112,21 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
               />
             </div>
 
-            {latestBuildHint && (
+            {buildPath.length > 0 ? (
               <div className="mt-2.5">
-                <BuildHintBadge hint={latestBuildHint} />
+                <BuildPathGrid
+                  items={buildPath}
+                  ownedItems={me.items}
+                  buildHint={latestBuildHint}
+                  uiLanguage={uiLanguage}
+                />
               </div>
+            ) : (
+              latestBuildHint && (
+                <div className="mt-2.5">
+                  <BuildHintBadge hint={latestBuildHint} />
+                </div>
+              )
             )}
           </>
         ) : (

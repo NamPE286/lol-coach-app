@@ -1,7 +1,35 @@
 import React, { useState } from "react";
-import { Globe, Save, X } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { Globe, Keyboard, Mic, Save, X } from "lucide-react";
 import { TTS_VOICE_OPTIONS, type AppConfig } from "../types";
 import { getUiStrings } from "../i18n";
+
+const PTT_PRESETS: Array<{ id: string; label: string }> = [
+  { id: "mouse3", label: "Mouse 3" },
+  { id: "mouse4", label: "Mouse 4" },
+  { id: "mouse5", label: "Mouse 5" },
+  { id: "v", label: "V" },
+  { id: "t", label: "T" },
+  { id: "capslock", label: "CapsLock" },
+  { id: "backquote", label: "~" },
+];
+
+function formatPttKey(key: string): string {
+  switch ((key || "mouse3").toLowerCase()) {
+    case "mouse3":
+      return "Mouse 3 (Middle Click)";
+    case "mouse4":
+      return "Mouse 4 (Back)";
+    case "mouse5":
+      return "Mouse 5 (Forward)";
+    case "backquote":
+      return "~ (Tilde)";
+    case "capslock":
+      return "CapsLock";
+    default:
+      return key.toUpperCase();
+  }
+}
 
 interface SettingsModalProps {
   config: AppConfig;
@@ -34,7 +62,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
 }) => {
   const [form, setForm] = useState<AppConfig>(config);
+  const [capturingPtt, setCapturingPtt] = useState(false);
   const t = getUiStrings(form.uiLanguage);
+
+  const handleCapturePtt = async () => {
+    if (capturingPtt) return;
+    setCapturingPtt(true);
+    try {
+      const bound = await invoke<string | null>("capture_ptt_key");
+      if (bound) {
+        setForm((prev) => ({ ...prev, voicePttKey: bound }));
+      }
+    } catch {
+      // ignore cancelled/error
+    } finally {
+      setCapturingPtt(false);
+    }
+  };
 
   const detectedLabel =
     detectedGameLanguage === "vi" ? "Tiếng Việt (vi_VN)" : "English (en_US)";
@@ -135,6 +179,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <option value="en">English</option>
                 </select>
               </div>
+            </div>
+          </div>
+
+          {/* Voice Push-to-Talk Settings */}
+          <div className="rounded-[2px] bg-[#061020] border border-[#0AC8B9]/45 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#0AC8B9] flex items-center gap-1.5">
+                <Mic className="w-3.5 h-3.5 text-[#C89B3C]" /> {t.sectionVoice}
+              </span>
+              <label className="flex items-center gap-2 text-[#F0E6D2] cursor-pointer text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={form.voiceEnabled ?? true}
+                  onChange={(e) =>
+                    setForm({ ...form, voiceEnabled: e.target.checked })
+                  }
+                  className="accent-[#0AC8B9]"
+                />
+                {t.enableVoice}
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mr-1">
+                {t.pttKeyLabel}:
+              </span>
+              <button
+                type="button"
+                onClick={handleCapturePtt}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border font-mono text-xs font-bold transition cursor-pointer ${
+                  capturingPtt
+                    ? "bg-[#3B1016] border-[#D13639] text-[#FFD0D2] animate-pulse"
+                    : "bg-[#091428] border-[#C89B3C] text-[#F0E6D2] hover:bg-[#13223F]"
+                }`}
+              >
+                <Keyboard className="w-3.5 h-3.5 text-[#C89B3C]" />
+                {capturingPtt
+                  ? t.pressKeyToBind
+                  : `${formatPttKey(form.voicePttKey || "mouse3")} · ${t.clickToBind}`}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {PTT_PRESETS.map((preset) => {
+                const active =
+                  (form.voicePttKey || "mouse3").toLowerCase() === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      setForm({ ...form, voicePttKey: preset.id })
+                    }
+                    className={`px-2 py-0.5 rounded-[2px] border text-[10px] font-mono cursor-pointer transition ${
+                      active
+                        ? "bg-[#0AC8B9]/20 border-[#0AC8B9] text-[#CDFAFA] font-bold"
+                        : "bg-[#010A13] border-[#463714] text-[#A09B8C] hover:text-[#F0E6D2] hover:border-[#785A28]"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

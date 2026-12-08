@@ -12,6 +12,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { getUiStrings } from "./i18n";
 import type {
   AppConfig,
+  BuildPathItem,
   EngineStatus,
   MatchSnapshot,
   MatchSummary,
@@ -37,6 +38,8 @@ const DEFAULT_CONFIG: AppConfig = {
   uiLanguage: "vi",
   gameLanguage: "auto",
   ttsLanguage: "vi",
+  voiceEnabled: true,
+  voicePttKey: "mouse3",
 };
 
 type AppTab = "strat" | "players" | "summary";
@@ -53,6 +56,7 @@ export function App() {
     overlayVisible: false,
     overlayLocked: true,
     detectedGameLanguage: "en",
+    voiceStatus: "idle",
   });
   const [snapshot, setSnapshot] = useState<MatchSnapshot | null>(null);
   const [events, setEvents] = useState<TrackedEvent[]>([]);
@@ -60,6 +64,7 @@ export function App() {
   const [lastMinimap, setLastMinimap] = useState<VisionInsight | null>(null);
   const [lastTab, setLastTab] = useState<VisionInsight | null>(null);
   const [latestBuildHint, setLatestBuildHint] = useState<string | null>(null);
+  const [buildPath, setBuildPath] = useState<BuildPathItem[]>([]);
   const [summary, setSummary] = useState<MatchSummary | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>("strat");
   const [showSettings, setShowSettings] = useState(false);
@@ -77,6 +82,7 @@ export function App() {
         setLastMinimap(boot.lastMinimap);
         setLastTab(boot.lastTab);
         setLatestBuildHint(boot.latestBuildHint ?? null);
+        setBuildPath(boot.buildPath || []);
         setSummary(boot.summary);
       })
       .catch(() => {});
@@ -106,6 +112,9 @@ export function App() {
     }).then((u) => unlisteners.push(u));
     listen<StratCall[]>("lol:strats_sync", (e) => {
       setStrats(e.payload);
+    }).then((u) => unlisteners.push(u));
+    listen<BuildPathItem[]>("lol:build_path", (e) => {
+      setBuildPath(e.payload || []);
     }).then((u) => unlisteners.push(u));
     listen<VisionInsight>("lol:vision", (e) => {
       if (e.payload.kind === "tab") {
@@ -234,6 +243,8 @@ export function App() {
         ttsProvider={config.ttsProvider}
         ttsLanguage={config.ttsLanguage}
         uiLanguage={config.uiLanguage}
+        voiceEnabled={config.voiceEnabled}
+        voicePttKey={config.voicePttKey}
         onStart={handleStart}
         onStop={handleStop}
         onRequestTab={handleRequestTab}
@@ -315,6 +326,7 @@ export function App() {
               snapshot={snapshot}
               lastMinimap={lastMinimap}
               latestBuildHint={latestBuildHint}
+              buildPath={buildPath}
               uiLanguage={config.uiLanguage}
               onTestMinimap={handleTestMinimap}
             />

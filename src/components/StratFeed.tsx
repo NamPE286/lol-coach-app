@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
+  Mic,
   RotateCcw,
   Star,
 } from "lucide-react";
@@ -255,6 +256,16 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                     )}
                   </div>
                 </div>
+
+                {s.playerSaid && (
+                  <div className="mb-1.5 flex items-center gap-1.5 px-2 py-1 rounded-[2px] bg-[#071C28]/85 border border-[#0AC8B9]/40 text-xs text-[#CDFAFA]">
+                    <Mic className="w-3.5 h-3.5 text-[#0AC8B9] shrink-0" />
+                    <span className="font-semibold text-[#C8AA6E]">
+                      {t.youSaidLabel}:
+                    </span>
+                    <span className="italic">"{s.playerSaid}"</span>
+                  </div>
+                )}
 
                 <p
                   className={`text-sm font-medium leading-snug whitespace-pre-line ${

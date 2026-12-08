@@ -1,8 +1,9 @@
 use crate::capture::{capture_region, CaptureMode, CaptureResult};
 use crate::tts::TtsEngine;
+use crate::voice::{is_mouse_vk, key_name_to_vk};
 use crate::window_tracker::is_lol_foreground;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
     Arc, RwLock,
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -42,6 +43,7 @@ impl LiveActionState {
             .unwrap_or(false)
     }
 
+    #[allow(dead_code)]
     pub fn in_active_combat(&self, now_ms: u64) -> bool {
         self.recent_combat_casts
             .iter()
@@ -134,6 +136,17 @@ fn now_epoch_secs() -> u64 {
     now_epoch_ms() / 1000
 }
 
+pub fn should_show_tab_overlay(
+    in_game: bool,
+    lol_foreground: bool,
+    tab_down: bool,
+    alt_down: bool,
+    ctrl_down: bool,
+    is_typing_chat: bool,
+) -> bool {
+    in_game && lol_foreground && tab_down && !alt_down && !ctrl_down && !is_typing_chat
+}
+
 pub fn should_passive_capture(
     in_game: bool,
     vision_enabled: bool,
@@ -173,6 +186,9 @@ pub struct TabTrigger {
     pub armed: Arc<AtomicBool>,
     pub in_game: Arc<AtomicBool>,
     pub vision_enabled: Arc<AtomicBool>,
+    pub tab_held: Arc<AtomicBool>,
+    pub voice_enabled: Arc<AtomicBool>,
+    pub voice_ptt_vk: Arc<AtomicI32>,
     pub last_capture_epoch_secs: Arc<AtomicU64>,
     pub action_state: Arc<RwLock<LiveActionState>>,
     tx: mpsc::UnboundedSender<TabCaptureEvent>,
@@ -186,24 +202,37 @@ impl TabTrigger {
         Self,
         mpsc::UnboundedReceiver<TabCaptureEvent>,
         mpsc::UnboundedReceiver<PlayerActionEvent>,
+        mpsc::UnboundedReceiver<bool>,
+        mpsc::UnboundedReceiver<bool>,
     ) {
         let armed = Arc::new(AtomicBool::new(false));
         let in_game = Arc::new(AtomicBool::new(false));
         let vision_enabled = Arc::new(AtomicBool::new(true));
+        let tab_held = Arc::new(AtomicBool::new(false));
+        let voice_enabled = Arc::new(AtomicBool::new(true));
+        let voice_ptt_vk = Arc::new(AtomicI32::new(0x04)); // default mouse3
         let last_capture_epoch_secs = Arc::new(AtomicU64::new(0));
         let action_state = Arc::new(RwLock::new(LiveActionState::default()));
         let (tx, rx) = mpsc::unbounded_channel::<TabCaptureEvent>();
         let (action_tx, action_rx) = mpsc::unbounded_channel::<PlayerActionEvent>();
+        let (tab_held_tx, tab_held_rx) = mpsc::unbounded_channel::<bool>();
+        let (ptt_tx, ptt_rx) = mpsc::unbounded_channel::<bool>();
 
+        let on_status = Arc::new(on_status);
         let armed_clone = armed.clone();
         let in_game_clone = in_game.clone();
         let vision_clone = vision_enabled.clone();
+        let tab_held_clone = tab_held.clone();
+        let voice_enabled_clone = voice_enabled.clone();
+        let voice_ptt_vk_clone = voice_ptt_vk.clone();
         let last_cap_clone = last_capture_epoch_secs.clone();
         let action_state_clone = action_state.clone();
         let tx_clone = tx.clone();
 
         tokio::spawn(async move {
             let mut was_tab = false;
+            let mut was_tab_overlay = false;
+            let mut was_ptt = false;
             let mut was_enter = false;
             let mut was_esc = false;
             let mut was_b = false;
@@ -217,6 +246,7 @@ impl TabTrigger {
 
             let mut armed_since: Option<Instant> = None;
             let mut chat_guard = ChatGuard::default();
+            let capture_in_flight = Arc::new(AtomicBool::new(false));
 
             let mut last_b_ms: u64 = 0;
             let mut last_p_ms: u64 = 0;
@@ -228,8 +258,18 @@ impl TabTrigger {
             loop {
                 let is_armed = armed_clone.load(Ordering::Relaxed);
                 let active_game = in_game_clone.load(Ordering::Relaxed);
+                let voice_on = voice_enabled_clone.load(Ordering::Relaxed);
 
-                if !is_armed && !active_game {
+                if !is_armed && !active_game && !voice_on {
+                    if was_tab_overlay {
+                        was_tab_overlay = false;
+                        tab_held_clone.store(false, Ordering::Relaxed);
+                        let _ = tab_held_tx.send(false);
+                    }
+                    if was_ptt {
+                        was_ptt = false;
+                        let _ = ptt_tx.send(false);
+                    }
                     was_tab = false;
                     was_enter = false;
                     was_esc = false;
@@ -283,6 +323,35 @@ impl TabTrigger {
                 }
                 was_enter = enter_down;
                 was_esc = esc_down;
+
+                // Low-latency TAB overlay visibility state
+                let tab_overlay_now = should_show_tab_overlay(
+                    active_game,
+                    lol_fg,
+                    tab_down,
+                    alt_down,
+                    ctrl_down,
+                    chat_guard.is_typing(now_ms),
+                );
+                if tab_overlay_now != was_tab_overlay {
+                    was_tab_overlay = tab_overlay_now;
+                    tab_held_clone.store(tab_overlay_now, Ordering::Relaxed);
+                    let _ = tab_held_tx.send(tab_overlay_now);
+                }
+
+                // Push-to-Talk voice polling (active both in-game & out-of-game when enabled)
+                let ptt_vk = voice_ptt_vk_clone.load(Ordering::Relaxed);
+                let ptt_raw_down = voice_on && ptt_vk > 0 && is_vk_down(ptt_vk);
+                let ptt_allowed = if active_game && lol_fg && !is_mouse_vk(ptt_vk) {
+                    !chat_guard.is_typing(now_ms)
+                } else {
+                    true
+                };
+                let ptt_now = ptt_raw_down && ptt_allowed;
+                if ptt_now != was_ptt {
+                    was_ptt = ptt_now;
+                    let _ = ptt_tx.send(ptt_now);
+                }
 
                 // Telemetry gameplay keystrokes (B=recall, P=shop, R/D/F=spells, Q/W/E=combat)
                 let b_down = is_vk_down(0x42);
@@ -384,30 +453,42 @@ impl TabTrigger {
 
                 if tab_down && !was_tab && !alt_down {
                     if is_armed {
-                        tokio::time::sleep(Duration::from_millis(140)).await;
-                        let cap = tokio::task::spawn_blocking(|| {
-                            capture_region(CaptureMode::FullPrimary, "tab_latest.jpg")
-                        })
-                        .await;
+                        if capture_in_flight
+                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::Relaxed)
+                            .is_ok()
+                        {
+                            armed_clone.store(false, Ordering::Relaxed);
+                            armed_since = None;
+                            let flag = capture_in_flight.clone();
+                            let last_cap_c = last_cap_clone.clone();
+                            let tts_c = tts.clone();
+                            let on_status_c = on_status.clone();
+                            let tx_c = tx_clone.clone();
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(140)).await;
+                                let cap = tokio::task::spawn_blocking(|| {
+                                    capture_region(CaptureMode::FullPrimary, "tab_latest.jpg")
+                                })
+                                .await;
 
-                        armed_clone.store(false, Ordering::Relaxed);
-                        armed_since = None;
-
-                        match cap {
-                            Ok(Ok(res)) => {
-                                last_cap_clone.store(now_epoch_secs(), Ordering::Relaxed);
-                                tts.speak_async("OK", true);
-                                on_status("captured");
-                                let _ = tx_clone.send(TabCaptureEvent {
-                                    capture: res,
-                                    requested: true,
-                                });
-                            }
-                            _ => {
-                                on_status("idle");
-                            }
+                                match cap {
+                                    Ok(Ok(res)) => {
+                                        last_cap_c.store(now_epoch_secs(), Ordering::Relaxed);
+                                        tts_c.speak_async("OK", true);
+                                        on_status_c("captured");
+                                        let _ = tx_c.send(TabCaptureEvent {
+                                            capture: res,
+                                            requested: true,
+                                        });
+                                    }
+                                    _ => {
+                                        on_status_c("idle");
+                                    }
+                                }
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                                flag.store(false, Ordering::Relaxed);
+                            });
                         }
-                        tokio::time::sleep(Duration::from_millis(250)).await;
                     } else {
                         let last = last_cap_clone.load(Ordering::Relaxed);
                         let age = if last == 0 {
@@ -423,21 +504,32 @@ impl TabTrigger {
                             age,
                             12,
                         );
-                        if passive_ok {
-                            tokio::time::sleep(Duration::from_millis(140)).await;
-                            let cap = tokio::task::spawn_blocking(|| {
-                                capture_region(CaptureMode::FullPrimary, "tab_latest.jpg")
-                            })
-                            .await;
-                            if let Ok(Ok(res)) = cap {
-                                last_cap_clone.store(now_epoch_secs(), Ordering::Relaxed);
-                                on_status("captured");
-                                let _ = tx_clone.send(TabCaptureEvent {
-                                    capture: res,
-                                    requested: false,
-                                });
-                            }
-                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        if passive_ok
+                            && capture_in_flight
+                                .compare_exchange(false, true, Ordering::SeqCst, Ordering::Relaxed)
+                                .is_ok()
+                        {
+                            let flag = capture_in_flight.clone();
+                            let last_cap_c = last_cap_clone.clone();
+                            let on_status_c = on_status.clone();
+                            let tx_c = tx_clone.clone();
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(140)).await;
+                                let cap = tokio::task::spawn_blocking(|| {
+                                    capture_region(CaptureMode::FullPrimary, "tab_latest.jpg")
+                                })
+                                .await;
+                                if let Ok(Ok(res)) = cap {
+                                    last_cap_c.store(now_epoch_secs(), Ordering::Relaxed);
+                                    on_status_c("captured");
+                                    let _ = tx_c.send(TabCaptureEvent {
+                                        capture: res,
+                                        requested: false,
+                                    });
+                                }
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                                flag.store(false, Ordering::Relaxed);
+                            });
                         }
                     }
                 }
@@ -452,13 +544,28 @@ impl TabTrigger {
                 armed,
                 in_game,
                 vision_enabled,
+                tab_held,
+                voice_enabled,
+                voice_ptt_vk,
                 last_capture_epoch_secs,
                 action_state,
                 tx,
             },
             rx,
             action_rx,
+            tab_held_rx,
+            ptt_rx,
         )
+    }
+
+    pub fn is_tab_held(&self) -> bool {
+        self.tab_held.load(Ordering::Relaxed)
+    }
+
+    pub fn set_voice_config(&self, enabled: bool, key_name: &str) {
+        self.voice_enabled.store(enabled, Ordering::Relaxed);
+        let vk = key_name_to_vk(key_name).unwrap_or(0x04);
+        self.voice_ptt_vk.store(vk, Ordering::Relaxed);
     }
 
     pub fn request_tab(&self, tts: &TtsEngine) -> bool {
@@ -574,5 +681,16 @@ mod tests {
         assert!(summary.contains("Recall(B)"));
         assert!(summary.contains("Ult(R)"));
         assert!(summary.contains("ActiveCombat"));
+    }
+
+    #[test]
+    fn test_should_show_tab_overlay_guards() {
+        assert!(should_show_tab_overlay(true, true, true, false, false, false));
+        assert!(!should_show_tab_overlay(false, true, true, false, false, false));
+        assert!(!should_show_tab_overlay(true, false, true, false, false, false));
+        assert!(!should_show_tab_overlay(true, true, false, false, false, false));
+        assert!(!should_show_tab_overlay(true, true, true, true, false, false));
+        assert!(!should_show_tab_overlay(true, true, true, false, true, false));
+        assert!(!should_show_tab_overlay(true, true, true, false, false, true));
     }
 }

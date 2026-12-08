@@ -10,6 +10,7 @@ import {
   Zap,
   Layers,
   Lock,
+  Mic,
   Unlock,
 } from "lucide-react";
 import { TTS_VOICE_OPTIONS, type EngineStatus } from "../types";
@@ -24,6 +25,8 @@ interface TopBarProps {
   ttsProvider: string;
   ttsLanguage: string;
   uiLanguage: string;
+  voiceEnabled: boolean;
+  voicePttKey: string;
   onStart: () => void;
   onStop: () => void;
   onRequestTab: () => void;
@@ -44,6 +47,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   ttsProvider,
   ttsLanguage,
   uiLanguage,
+  voiceEnabled,
+  voicePttKey,
   onStart,
   onStop,
   onRequestTab,
@@ -165,6 +170,23 @@ export const TopBar: React.FC<TopBarProps> = ({
               {t.tabWaiting}
             </span>
           )}
+          {status.voiceStatus === "recording" ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-[#3B1016] text-[#FFD0D2] border border-[#D13639] animate-pulse font-bold text-[10px] tracking-wide uppercase">
+              <Mic className="w-3 h-3 text-[#FF5E62]" /> {t.voiceRecording}
+            </span>
+          ) : status.voiceStatus === "thinking" ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-[#07262B] text-[#CDFAFA] border border-[#0AC8B9] animate-pulse font-bold text-[10px] tracking-wide uppercase">
+              <Mic className="w-3 h-3 text-[#0AC8B9]" /> {t.voiceThinking}
+            </span>
+          ) : voiceEnabled ? (
+            <span
+              title={`${t.pttKeyLabel}: ${(voicePttKey || "mouse3").toUpperCase()}`}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-[#091428] text-[#C8AA6E] border border-[#785A28]/70 font-mono text-[10px] uppercase"
+            >
+              <Mic className="w-3 h-3 text-[#0AC8B9]" />{" "}
+              {voicePttKey === "backquote" ? "~" : (voicePttKey || "mouse3").toUpperCase()}
+            </span>
+          ) : null}
         </div>
       </div>
 
@@ -203,6 +225,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           onClick={onToggleOverlayVisible}
+          title={t.overlayTabTooltip}
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border text-xs font-medium transition ${
             overlayVisible
               ? "bg-[#C89B3C]/20 border-[#C89B3C] text-[#F0E6D2] shadow-[0_0_8px_rgba(200,155,60,0.25)]"

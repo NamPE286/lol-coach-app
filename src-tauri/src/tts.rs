@@ -30,6 +30,7 @@ enum TtsCommand {
         enqueued_at: Instant,
         max_age_ms: u64,
     },
+    Stop,
     SetRate(i32),
     SetProvider(String),
     SetLanguage(String),
@@ -241,6 +242,10 @@ impl TtsEngine {
                     };
 
                     match cmd {
+                        TtsCommand::Stop => {
+                            deferred.clear();
+                            continue;
+                        }
                         TtsCommand::SetRate(rate) => {
                             current_rate = rate;
                             if let Some(ref v) = sapi_voice {
@@ -266,8 +271,13 @@ impl TtsEngine {
                             mut max_age_ms,
                         } => {
                             // Drain any stale queued items; keep the latest urgent or most recent item
+                            let mut stopped = false;
                             while let Ok(next_cmd) = rx.try_recv() {
                                 match next_cmd {
+                                    TtsCommand::Stop => {
+                                        stopped = true;
+                                        break;
+                                    }
                                     TtsCommand::SetRate(rate) => {
                                         current_rate = rate;
                                         if let Some(ref v) = sapi_voice {
@@ -302,7 +312,7 @@ impl TtsEngine {
                                 }
                             }
 
-                            if !enabled_worker.load(Ordering::Relaxed) {
+                            if stopped || !enabled_worker.load(Ordering::Relaxed) {
                                 continue;
                             }
 
@@ -375,6 +385,10 @@ impl TtsEngine {
                                             let mut interrupt = false;
                                             while let Ok(incoming) = rx.try_recv() {
                                                 match &incoming {
+                                                    TtsCommand::Stop => {
+                                                        interrupt = true;
+                                                        break;
+                                                    }
                                                     TtsCommand::Speak { urgent: true, .. } => {
                                                         interrupt = true;
                                                         deferred.push_back(incoming);
@@ -449,6 +463,10 @@ impl TtsEngine {
             enqueued_at: Instant::now(),
             max_age_ms,
         });
+    }
+
+    pub fn stop_current(&self) {
+        let _ = self.tx.send(TtsCommand::Stop);
     }
 
     pub fn set_enabled(&self, enabled: bool) {

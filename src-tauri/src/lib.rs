@@ -6,6 +6,7 @@ mod llm;
 mod lol_api;
 mod models;
 mod tts;
+mod voice;
 mod window_tracker;
 
 use capture::{capture_region, CaptureMode};
@@ -47,6 +48,7 @@ async fn update_config(
     state.tts.set_language(&config.tts_language);
     if let Some(ref tt) = *state.tab_trigger.read().await {
         tt.set_vision_enabled(config.vision_enabled);
+        tt.set_voice_config(config.voice_enabled, &config.voice_ptt_key);
     }
     if !config.overlay_enabled {
         state.overlay_manual_show.store(false, Ordering::Relaxed);
@@ -70,10 +72,36 @@ async fn update_config(
                     is_minimized: false,
                 });
             let locked = state.overlay_locked.load(Ordering::Relaxed);
+            let manual_show = state.overlay_manual_show.load(Ordering::Relaxed);
             let custom_pos = state.overlay_custom_position.load(Ordering::Relaxed);
-            window_tracker::position_overlay_for_lol(&overlay, &lol_win, locked, custom_pos, true);
+            let tab_held = state
+                .tab_trigger
+                .read()
+                .await
+                .as_ref()
+                .map(|tt| tt.is_tab_held())
+                .unwrap_or(false);
+            let lol_minimized = lol_win.found && lol_win.is_minimized;
+            let should_show = coach::compute_overlay_should_show(
+                config.overlay_enabled,
+                locked,
+                manual_show,
+                true,
+                lol_minimized,
+                tab_held,
+            );
+            window_tracker::position_overlay_for_lol(
+                &overlay,
+                &lol_win,
+                locked,
+                custom_pos,
+                should_show,
+            );
+            if !should_show {
+                let _ = overlay.hide();
+            }
             let mut st = state.status.write().await;
-            st.overlay_visible = true;
+            st.overlay_visible = should_show;
             st.lol_window = Some(lol_win);
             let _ = app.emit("lol:engine_status", st.clone());
         }
@@ -125,18 +153,50 @@ async fn set_overlay_locked(
     if !locked {
         state.overlay_manual_show.store(true, Ordering::Relaxed);
         state.overlay_custom_position.store(true, Ordering::Relaxed);
+    } else {
+        state.overlay_manual_show.store(false, Ordering::Relaxed);
     }
-    let mut vis = state.status.read().await.overlay_visible;
+
+    let should_show = if !locked {
+        true
+    } else {
+        let overlay_enabled = state.config.read().await.overlay_enabled;
+        let (in_game, lol_minimized) = {
+            let st = state.status.read().await;
+            (
+                st.phase == "in_game",
+                st.lol_window
+                    .as_ref()
+                    .map(|w| w.found && w.is_minimized)
+                    .unwrap_or(false),
+            )
+        };
+        let tab_held = state
+            .tab_trigger
+            .read()
+            .await
+            .as_ref()
+            .map(|tt| tt.is_tab_held())
+            .unwrap_or(false);
+        coach::compute_overlay_should_show(
+            overlay_enabled,
+            true,
+            false,
+            in_game,
+            lol_minimized,
+            tab_held,
+        )
+    };
+
     if let Some(overlay) = app.get_webview_window("overlay") {
-        let should_show = !locked || vis;
         window_tracker::apply_overlay_win32_style(&overlay, locked, should_show);
-        if should_show {
-            vis = true;
+        if !should_show {
+            let _ = overlay.hide();
         }
     }
     let mut st = state.status.write().await;
     st.overlay_locked = locked;
-    st.overlay_visible = vis;
+    st.overlay_visible = should_show;
     let _ = app.emit("lol:engine_status", st.clone());
     Ok(())
 }
@@ -147,19 +207,25 @@ async fn reset_overlay_position(
     state: State<'_, Arc<SharedCoachState>>,
 ) -> Result<(), String> {
     state.overlay_custom_position.store(false, Ordering::Relaxed);
-    state.overlay_locked.store(true, Ordering::Relaxed);
+    state.overlay_locked.store(false, Ordering::Relaxed);
+    state.overlay_manual_show.store(true, Ordering::Relaxed);
     let lol_win = tokio::task::spawn_blocking(window_tracker::detect_lol_window)
         .await
         .ok();
     if let Some(overlay) = app.get_webview_window("overlay") {
         if let Some(ref w) = lol_win {
-            window_tracker::position_overlay_for_lol(&overlay, w, true, false, true);
-        } else {
-            window_tracker::apply_overlay_win32_style(&overlay, true, true);
+            if w.found && !w.is_minimized && w.width >= 640 && w.height >= 480 {
+                let (x, y, ww, hh) = window_tracker::compute_overlay_rect(w);
+                let _ = overlay.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(ww, hh)));
+                let _ = overlay.set_position(tauri::Position::Physical(
+                    tauri::PhysicalPosition::new(x, y),
+                ));
+            }
         }
+        window_tracker::apply_overlay_win32_style(&overlay, false, true);
     }
     let mut st = state.status.write().await;
-    st.overlay_locked = true;
+    st.overlay_locked = false;
     st.overlay_visible = true;
     if lol_win.is_some() {
         st.lol_window = lol_win;
@@ -198,11 +264,19 @@ async fn trigger_strat_now(state: State<'_, Arc<SharedCoachState>>) -> Result<bo
         let _ = tx.send(coach::StratSignal {
             trigger: "ManualTrigger".to_string(),
             events: vec![],
+            voice_audio_path: None,
         });
         Ok(true)
     } else {
         Ok(false)
     }
+}
+
+#[tauri::command]
+async fn capture_ptt_key() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(|| voice::capture_next_ptt_key_blocking(6000))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -311,6 +385,7 @@ pub fn run() {
             reset_overlay_position,
             request_tab_now,
             trigger_strat_now,
+            capture_ptt_key,
             test_tts,
             test_minimap_capture,
             update_goal_status,
