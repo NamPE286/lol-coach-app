@@ -3,7 +3,7 @@ import {
   Activity,
   Monitor,
   Play,
-  Square,
+  Pause,
   Settings,
   Volume2,
   Eye,
@@ -58,7 +58,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         };
       case "waiting":
         return {
-          label: "ĐANG CHỜ TRẬN ĐẤU",
+          label: "TỰ ĐỘNG CHỜ TRẬN",
           cls: "bg-[#C89B3C]/15 text-[#F0E6D2] border-[#C89B3C]/60",
         };
       case "ended":
@@ -68,11 +68,21 @@ export const TopBar: React.FC<TopBarProps> = ({
         };
       default:
         return {
-          label: "SẴN SÀNG",
+          label: "ĐÃ TẠM DỪNG",
           cls: "bg-[#1E2328]/80 text-[#A09B8C] border-[#463714]",
         };
     }
   })();
+
+  const lolWin = status.lolWindow;
+  const winModeLabel =
+    lolWin?.windowMode === "fullscreen_exclusive"
+      ? "Fullscreen Excl"
+      : lolWin?.windowMode === "borderless"
+      ? "Borderless"
+      : lolWin?.windowMode === "windowed"
+      ? "Windowed"
+      : "";
 
   return (
     <header className="relative flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-gradient-to-b from-[#0A162A] to-[#050C17] border-b border-[#785A28]/70 shadow-[0_4px_20px_rgba(0,0,0,0.65)]">
@@ -113,6 +123,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           </span>
         )}
 
+        {lolWin?.found && (
+          <span
+            title="Cửa sổ LoL đang phát hiện & chế độ hiển thị"
+            className={`px-2 py-1 rounded-[2px] font-mono text-[10px] border ${
+              lolWin.windowMode === "fullscreen_exclusive"
+                ? "bg-[#3B1016] text-[#FFD0D2] border-[#D13639]"
+                : "bg-[#071C28] text-[#CDFAFA] border-[#0AC8B9]/50"
+            }`}
+          >
+            {lolWin.width}×{lolWin.height}
+            {winModeLabel ? ` · ${winModeLabel}` : ""}
+          </span>
+        )}
+
         <div className="hidden md:flex items-center gap-2 text-[11px]">
           {status.agyBusy && (
             <span className="flex items-center gap-1 text-[#0AC8B9] animate-pulse font-medium">
@@ -136,16 +160,18 @@ export const TopBar: React.FC<TopBarProps> = ({
         {!status.running ? (
           <button
             onClick={onStart}
-            className="hex-btn-play flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold uppercase"
+            title="Bật lại theo dõi tự động khi vào trận"
+            className="hex-btn-play flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold uppercase"
           >
-            <Play className="w-3.5 h-3.5 fill-current" /> BẮT ĐẦU COACH
+            <Play className="w-3.5 h-3.5 fill-current" /> Bật Tự Động
           </button>
         ) : (
           <button
             onClick={onStop}
-            className="hex-btn-stop flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold uppercase"
+            title="Auto-Coach đang bật (tự động coach khi vào trận). Bấm để tạm dừng."
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] bg-[#07262B] hover:bg-[#0B3B42] border border-[#0AC8B9]/70 text-[#CDFAFA] text-xs font-bold uppercase tracking-wider transition"
           >
-            <Square className="w-3.5 h-3.5 fill-current" /> DỪNG
+            <Pause className="w-3 h-3" /> Auto: Bật
           </button>
         )}
 
@@ -169,7 +195,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           onClick={onToggleOverlayVisible}
-          title="Bật / tắt Overlay trong game"
+          title="Bật / tắt Overlay trong game (tự động căn theo cửa sổ LoL)"
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border text-xs font-medium transition ${
             overlayVisible
               ? "bg-[#C89B3C]/20 border-[#C89B3C] text-[#F0E6D2] shadow-[0_0_8px_rgba(200,155,60,0.25)]"

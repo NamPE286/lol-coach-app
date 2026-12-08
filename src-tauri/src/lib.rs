@@ -6,11 +6,12 @@ mod llm;
 mod lol_api;
 mod models;
 mod tts;
+mod window_tracker;
 
 use capture::{capture_region, CaptureMode};
 use coach::{start_coaching, stop_coaching, SharedCoachState};
 use models::{AppConfig, UiBootstrapState};
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 #[tauri::command]
@@ -44,14 +45,32 @@ async fn update_config(
     state.tts.set_rate(config.tts_rate);
     state.tts.set_provider(config.tts_provider.clone());
     if !config.overlay_enabled {
+        state.overlay_manual_show.store(false, Ordering::Relaxed);
         if let Some(overlay) = app.get_webview_window("overlay") {
             let _ = overlay.hide();
         }
-    } else if state.status.read().await.running {
+        let mut st = state.status.write().await;
+        st.overlay_visible = false;
+        let _ = app.emit("lol:engine_status", st.clone());
+    } else if state.status.read().await.phase == "in_game" {
         if let Some(overlay) = app.get_webview_window("overlay") {
-            let _ = overlay.set_ignore_cursor_events(true);
-            let _ = overlay.set_always_on_top(true);
-            let _ = overlay.show();
+            let lol_win = tokio::task::spawn_blocking(window_tracker::detect_lol_window)
+                .await
+                .unwrap_or(models::LolWindowInfo {
+                    found: false,
+                    x: 0,
+                    y: 0,
+                    width: 0,
+                    height: 0,
+                    window_mode: "unknown".into(),
+                    is_minimized: false,
+                });
+            let locked = state.overlay_locked.load(Ordering::Relaxed);
+            window_tracker::position_overlay_for_lol(&overlay, &lol_win, locked, true);
+            let mut st = state.status.write().await;
+            st.overlay_visible = true;
+            st.lol_window = Some(lol_win);
+            let _ = app.emit("lol:engine_status", st.clone());
         }
     }
     *state.config.write().await = config.clone();
@@ -59,30 +78,58 @@ async fn update_config(
 }
 
 #[tauri::command]
-async fn set_overlay_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+async fn set_overlay_visible(
+    app: AppHandle,
+    visible: bool,
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<(), String> {
+    state.overlay_manual_show.store(visible, Ordering::Relaxed);
+    let lol_win = tokio::task::spawn_blocking(window_tracker::detect_lol_window)
+        .await
+        .ok();
     if let Some(overlay) = app.get_webview_window("overlay") {
         if visible {
-            let _ = overlay.set_ignore_cursor_events(true);
-            let _ = overlay.set_always_on_top(true);
-            overlay.show().map_err(|e| e.to_string())?;
+            let locked = state.overlay_locked.load(Ordering::Relaxed);
+            if let Some(ref w) = lol_win {
+                window_tracker::position_overlay_for_lol(&overlay, w, locked, true);
+            } else {
+                window_tracker::apply_overlay_win32_style(&overlay, locked, true);
+            }
         } else {
             overlay.hide().map_err(|e| e.to_string())?;
         }
     }
+    let mut st = state.status.write().await;
+    st.overlay_visible = visible;
+    if lol_win.is_some() {
+        st.lol_window = lol_win;
+    }
+    let _ = app.emit("lol:engine_status", st.clone());
     Ok(())
 }
 
 #[tauri::command]
-async fn set_overlay_locked(app: AppHandle, locked: bool) -> Result<(), String> {
+async fn set_overlay_locked(
+    app: AppHandle,
+    locked: bool,
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<(), String> {
+    state.overlay_locked.store(locked, Ordering::Relaxed);
+    if !locked {
+        state.overlay_manual_show.store(true, Ordering::Relaxed);
+    }
+    let mut vis = state.status.read().await.overlay_visible;
     if let Some(overlay) = app.get_webview_window("overlay") {
-        overlay
-            .set_ignore_cursor_events(locked)
-            .map_err(|e| e.to_string())?;
-        let _ = overlay.set_always_on_top(true);
-        if !locked {
-            let _ = overlay.show();
+        let should_show = !locked || vis;
+        window_tracker::apply_overlay_win32_style(&overlay, locked, should_show);
+        if should_show {
+            vis = true;
         }
     }
+    let mut st = state.status.write().await;
+    st.overlay_locked = locked;
+    st.overlay_visible = vis;
+    let _ = app.emit("lol:engine_status", st.clone());
     Ok(())
 }
 
@@ -192,14 +239,20 @@ async fn regenerate_match_insight(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let shared = Arc::new(SharedCoachState::new());
+    let shared_startup = Arc::clone(&shared);
 
     tauri::Builder::default()
         .manage(shared)
-        .setup(|app| {
+        .setup(move |app| {
             if let Some(overlay) = app.get_webview_window("overlay") {
-                let _ = overlay.set_ignore_cursor_events(true);
-                let _ = overlay.set_always_on_top(true);
+                window_tracker::apply_overlay_win32_style(&overlay, true, false);
             }
+            // Auto-start coaching monitor so matches start automatically without clicking Play/Start
+            let app_handle = app.handle().clone();
+            let st_clone = Arc::clone(&shared_startup);
+            tauri::async_runtime::spawn(async move {
+                let _ = start_coaching(app_handle, st_clone).await;
+            });
             Ok(())
         })
         .on_window_event(|window, event| {

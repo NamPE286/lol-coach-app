@@ -384,6 +384,18 @@ pub struct MatchSummary {
     pub generated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LolWindowInfo {
+    pub found: bool,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub window_mode: String, // "borderless" | "windowed" | "fullscreen_exclusive" | "unknown"
+    pub is_minimized: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineStatus {
@@ -393,6 +405,9 @@ pub struct EngineStatus {
     pub tab_status: String, // "idle" | "waiting" | "captured"
     pub agy_busy: bool,
     pub vision_busy: bool,
+    pub lol_window: Option<LolWindowInfo>,
+    pub overlay_visible: bool,
+    pub overlay_locked: bool,
     pub last_error: Option<String>,
 }
 
@@ -405,6 +420,9 @@ impl Default for EngineStatus {
             tab_status: "idle".to_string(),
             agy_busy: false,
             vision_busy: false,
+            lol_window: None,
+            overlay_visible: false,
+            overlay_locked: true,
             last_error: None,
         }
     }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Loader2, Swords, Trophy, Users } from "lucide-react";
+import { AlertTriangle, Loader2, Swords, Trophy, Users } from "lucide-react";
 import { TopBar } from "./components/TopBar";
 import { HeroStatusCard } from "./components/HeroStatusCard";
 import { StratFeed } from "./components/StratFeed";
@@ -40,11 +40,14 @@ type AppTab = "strat" | "players" | "summary";
 export function App() {
   const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
   const [status, setStatus] = useState<EngineStatus>({
-    running: false,
-    phase: "idle",
+    running: true,
+    phase: "waiting",
     tabStatus: "idle",
     agyBusy: false,
     visionBusy: false,
+    lolWindow: null,
+    overlayVisible: false,
+    overlayLocked: true,
   });
   const [snapshot, setSnapshot] = useState<MatchSnapshot | null>(null);
   const [events, setEvents] = useState<TrackedEvent[]>([]);
@@ -53,8 +56,6 @@ export function App() {
   const [lastTab, setLastTab] = useState<VisionInsight | null>(null);
   const [latestBuildHint, setLatestBuildHint] = useState<string | null>(null);
   const [summary, setSummary] = useState<MatchSummary | null>(null);
-  const [overlayVisible, setOverlayVisible] = useState(false);
-  const [overlayLocked, setOverlayLocked] = useState(true);
   const [activeTab, setActiveTab] = useState<AppTab>("strat");
   const [showSettings, setShowSettings] = useState(false);
 
@@ -70,7 +71,6 @@ export function App() {
         setLastTab(boot.lastTab);
         setLatestBuildHint(boot.latestBuildHint ?? null);
         setSummary(boot.summary);
-        setOverlayVisible(boot.status.running && boot.config.overlayEnabled);
       })
       .catch(() => {});
 
@@ -116,29 +116,20 @@ export function App() {
 
   const handleStart = async () => {
     await invoke("start_coach");
-    if (config.overlayEnabled) {
-      setOverlayVisible(true);
-      setOverlayLocked(true);
-    }
   };
 
   const handleStop = async () => {
     await invoke("stop_coach");
-    setOverlayVisible(false);
   };
 
   const handleToggleOverlayVisible = async () => {
-    const next = !overlayVisible;
+    const next = !status.overlayVisible;
     await invoke("set_overlay_visible", { visible: next });
-    setOverlayVisible(next);
-    if (next) setOverlayLocked(true);
   };
 
   const handleToggleOverlayLocked = async () => {
-    const next = !overlayLocked;
+    const next = !status.overlayLocked;
     await invoke("set_overlay_locked", { locked: next });
-    setOverlayLocked(next);
-    if (!next) setOverlayVisible(true);
   };
 
   const handleRequestTab = async () => {
@@ -225,8 +216,8 @@ export function App() {
         status={status}
         gameTime={snapshot?.gameTime}
         gameMode={snapshot?.gameMode}
-        overlayVisible={overlayVisible}
-        overlayLocked={overlayLocked}
+        overlayVisible={status.overlayVisible}
+        overlayLocked={status.overlayLocked}
         ttsProvider={config.ttsProvider}
         onStart={handleStart}
         onStop={handleStop}
@@ -283,6 +274,19 @@ export function App() {
           ) : null}
         </button>
       </nav>
+
+      {status.lolWindow?.found &&
+        status.lolWindow.windowMode === "fullscreen_exclusive" && (
+          <div className="px-4 py-1.5 bg-[#3B1016]/90 border-b border-[#D13639]/80 text-xs text-[#FFD0D2] flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-[#C89B3C] shrink-0" />
+            <span>
+              Phát hiện LoL ({status.lolWindow.width}×{status.lolWindow.height}) đang chạy{" "}
+              <strong>Fullscreen Exclusive</strong> — Windows chặn mọi overlay đè lên chế độ này. Hãy vào{" "}
+              <strong>LoL → Video → Window Mode</strong> chọn{" "}
+              <strong className="text-[#CDFAFA]">Borderless (Không viền)</strong> để Overlay hiện trong game!
+            </span>
+          </div>
+        )}
 
       {status.lastError && (
         <div className="px-4 py-1.5 bg-[#3B1016]/90 border-b border-[#D13639]/70 text-xs text-[#FFD0D2] font-mono">

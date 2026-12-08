@@ -196,6 +196,16 @@ export interface MatchSummary {
   generatedAt: string;
 }
 
+export interface LolWindowInfo {
+  found: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  windowMode: "borderless" | "windowed" | "fullscreen_exclusive" | "unknown" | string;
+  isMinimized: boolean;
+}
+
 export interface EngineStatus {
   running: boolean;
   phase: "idle" | "waiting" | "in_game" | "ended" | string;
@@ -203,6 +213,9 @@ export interface EngineStatus {
   tabStatus: "idle" | "waiting" | "captured" | string;
   agyBusy: boolean;
   visionBusy: boolean;
+  lolWindow?: LolWindowInfo | null;
+  overlayVisible: boolean;
+  overlayLocked: boolean;
   lastError?: string | null;
 }
 

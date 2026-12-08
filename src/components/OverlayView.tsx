@@ -6,6 +6,8 @@ import {
   Flame,
   Info,
   Keyboard,
+  Move,
+  Shield,
   Sparkles,
 } from "lucide-react";
 import type { EngineStatus, StratCall, UiBootstrapState } from "../types";
@@ -24,28 +26,36 @@ function pickTopObjective(list: StratCall[]): StratCall | null {
 
 export const OverlayView: React.FC = () => {
   const [activeStrat, setActiveStrat] = useState<StratCall | null>(null);
-  const [visible, setVisible] = useState(false);
+  const [stratVisible, setStratVisible] = useState(false);
   const [tabStatus, setTabStatus] = useState<string>("idle");
+  const [phase, setPhase] = useState<string>("waiting");
+  const [overlayLocked, setOverlayLocked] = useState<boolean>(true);
+  const [windowMode, setWindowMode] = useState<string>("unknown");
 
   useEffect(() => {
     let hideTimer: number | undefined;
 
     const showGoal = (goal: StratCall | null) => {
       if (!goal) {
-        setVisible(false);
+        setStratVisible(false);
         return;
       }
       setActiveStrat(goal);
-      setVisible(true);
+      setStratVisible(true);
       if (hideTimer) window.clearTimeout(hideTimer);
       hideTimer = window.setTimeout(() => {
-        setVisible(false);
-      }, 12000);
+        setStratVisible(false);
+      }, 15000);
     };
 
     invoke<UiBootstrapState>("get_initial_state")
       .then((boot) => {
         setTabStatus(boot.status.tabStatus);
+        setPhase(boot.status.phase);
+        setOverlayLocked(boot.status.overlayLocked);
+        if (boot.status.lolWindow?.found) {
+          setWindowMode(boot.status.lolWindow.windowMode);
+        }
         const top = pickTopObjective(boot.strats);
         if (top) showGoal(top);
       })
@@ -55,6 +65,11 @@ export const OverlayView: React.FC = () => {
 
     listen<EngineStatus>("lol:engine_status", (e) => {
       setTabStatus(e.payload.tabStatus);
+      setPhase(e.payload.phase);
+      setOverlayLocked(e.payload.overlayLocked);
+      if (e.payload.lolWindow?.found) {
+        setWindowMode(e.payload.lolWindow.windowMode);
+      }
     }).then((u) => unlisteners.push(u));
 
     listen<StratCall>("lol:strat", (e) => {
@@ -101,11 +116,26 @@ export const OverlayView: React.FC = () => {
     }
   };
 
+  const showCard = activeStrat && (stratVisible || !overlayLocked);
+
   return (
     <div
       data-tauri-drag-region
-      className="w-screen h-screen bg-transparent p-2 flex flex-col gap-2 select-none"
+      className={`w-screen h-screen bg-transparent p-2 flex flex-col gap-2 select-none ${
+        !overlayLocked
+          ? "border-2 border-dashed border-[#C89B3C]/90 bg-[#010A13]/35 cursor-move"
+          : ""
+      }`}
     >
+      {!overlayLocked && (
+        <div
+          data-tauri-drag-region
+          className="inline-flex items-center gap-1.5 self-start px-2.5 py-1 rounded-[2px] bg-[#010A13]/95 border border-[#C89B3C] text-[#F0E6D2] font-lol-display font-bold uppercase tracking-wider text-[10px]"
+        >
+          <Move className="w-3 h-3 text-[#C89B3C]" /> KÉO ĐỂ ĐẶT VỊ TRÍ · Bấm Khóa khi xong
+        </div>
+      )}
+
       {tabStatus === "waiting" && (
         <div
           data-tauri-drag-region
@@ -115,7 +145,7 @@ export const OverlayView: React.FC = () => {
         </div>
       )}
 
-      {visible && activeStrat && (
+      {showCard ? (
         <div
           data-tauri-drag-region
           className={`rounded-[2px] border px-3.5 py-2.5 backdrop-blur-md transition-opacity duration-300 ${
@@ -154,6 +184,23 @@ export const OverlayView: React.FC = () => {
             <div className="mt-1.5">
               <BuildHintBadge hint={activeStrat.buildHint} compact />
             </div>
+          )}
+        </div>
+      ) : (
+        <div
+          data-tauri-drag-region
+          className="inline-flex items-center gap-2 self-start px-3 py-1.5 rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/80 text-[11px] text-[#F0E6D2] backdrop-blur-sm shadow"
+        >
+          <Shield className="w-3.5 h-3.5 text-[#0AC8B9] shrink-0" />
+          <span className="font-lol-display font-bold uppercase tracking-wider text-[#C8AA6E]">
+            {phase === "in_game"
+              ? "LC · ĐANG THEO DÕI TRẬN"
+              : "LC OVERLAY SẴN SÀNG"}
+          </span>
+          {windowMode === "fullscreen_exclusive" && (
+            <span className="text-[#FFD0D2] font-mono text-[10px]">
+              · Chuyển LoL sang Borderless
+            </span>
           )}
         </div>
       )}

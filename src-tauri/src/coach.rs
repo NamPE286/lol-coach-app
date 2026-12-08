@@ -7,12 +7,16 @@ use crate::llm::{
 };
 use crate::lol_api::{build_lol_http_client, fetch_live_game, normalize_snapshot};
 use crate::models::{
-    AppConfig, EngineStatus, MatchSnapshot, MatchSummary, StratCall, TimelineCheckpoint,
-    TrackedEvent, UiBootstrapState, VisionInsight,
+    AppConfig, EngineStatus, LolWindowInfo, MatchSnapshot, MatchSummary, StratCall,
+    TimelineCheckpoint, TrackedEvent, UiBootstrapState, VisionInsight,
 };
 use crate::tts::TtsEngine;
+use crate::window_tracker::{detect_lol_window, position_overlay_for_lol};
 use chrono::Local;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, RwLock};
@@ -39,6 +43,8 @@ pub struct SharedCoachState {
     pub last_ended_vision_notes: RwLock<Vec<String>>,
     pub summary: RwLock<Option<MatchSummary>>,
     pub tts: TtsEngine,
+    pub overlay_locked: Arc<AtomicBool>,
+    pub overlay_manual_show: Arc<AtomicBool>,
     pub tab_trigger: RwLock<Option<Arc<TabTrigger>>>,
     pub strat_tx: RwLock<Option<mpsc::UnboundedSender<StratSignal>>>,
     pub worker_handles: RwLock<Vec<JoinHandle<()>>>,
@@ -62,6 +68,8 @@ impl SharedCoachState {
             last_ended_vision_notes: RwLock::new(Vec::new()),
             summary: RwLock::new(None),
             tts,
+            overlay_locked: Arc::new(AtomicBool::new(true)),
+            overlay_manual_show: Arc::new(AtomicBool::new(false)),
             tab_trigger: RwLock::new(None),
             strat_tx: RwLock::new(None),
             worker_handles: RwLock::new(Vec::new()),
@@ -240,14 +248,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         }
     }
 
-    let overlay_on = state.config.read().await.overlay_enabled;
-    if overlay_on {
-        if let Some(overlay) = app.get_webview_window("overlay") {
-            let _ = overlay.set_ignore_cursor_events(true);
-            let _ = overlay.set_always_on_top(true);
-            let _ = overlay.show();
-        }
-    }
+    // Do not force-show overlay while idling outside a match; only detect initial LoL window
+    let init_win = tokio::task::spawn_blocking(detect_lol_window).await.ok();
 
     // Reset per-session logs while preserving config
     {
@@ -255,6 +257,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         st.running = true;
         st.phase = "waiting".to_string();
         st.tab_status = "idle".to_string();
+        st.lol_window = init_win;
+        st.overlay_locked = state.overlay_locked.load(Ordering::Relaxed);
         st.last_error = None;
         emit_status(&app, &st);
     }
@@ -291,13 +295,28 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         let mut last_tab_prompt = Instant::now();
         let mut last_checkpoint_secs: u64 = 0;
         let mut was_in_game = false;
+        let mut last_lol_win: Option<LolWindowInfo> = None;
+        let mut tick_count: u64 = 0;
 
         loop {
             if !state_api.status.read().await.running {
                 break;
             }
 
+            tick_count += 1;
             let cfg = state_api.config.read().await.clone();
+
+            // Periodically detect LoL window rect & resolution (plus on first tick)
+            let mut lol_win_changed = false;
+            if tick_count == 1 || tick_count % 2 == 0 {
+                if let Ok(detected) = tokio::task::spawn_blocking(detect_lol_window).await {
+                    if last_lol_win.as_ref() != Some(&detected) {
+                        lol_win_changed = true;
+                    }
+                    last_lol_win = Some(detected);
+                }
+            }
+
             let raw = fetch_live_game(&client).await;
             let curr = raw
                 .as_ref()
@@ -305,7 +324,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
 
             match curr {
                 Some(snap) => {
-                    if !was_in_game {
+                    let entered_match = !was_in_game;
+                    if entered_match {
                         was_in_game = true;
                         tracker.reset();
                         state_api.events.write().await.clear();
@@ -319,9 +339,15 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         last_tab_prompt = Instant::now();
                         last_checkpoint_secs = 0;
 
+                        if let Ok(detected) = tokio::task::spawn_blocking(detect_lol_window).await {
+                            last_lol_win = Some(detected);
+                            lol_win_changed = true;
+                        }
+
                         {
                             let mut st = state_api.status.write().await;
                             st.phase = "in_game".to_string();
+                            st.lol_window = last_lol_win.clone();
                             emit_status(&app_api, &st);
                         }
                         let vi_tts = state_api.tts.is_vietnamese();
@@ -333,6 +359,39 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                             trigger: "MatchStart".to_string(),
                             events: vec![],
                         });
+                    }
+
+                    // Keep overlay auto-positioned to match live LoL window & resolution
+                    let overlay_should_sync = cfg.overlay_enabled
+                        && (entered_match || lol_win_changed || tick_count % 4 == 0);
+                    let mut overlay_vis_state = state_api.status.read().await.overlay_visible;
+                    if cfg.overlay_enabled {
+                        if let (Some(overlay), Some(ref win_info)) =
+                            (app_api.get_webview_window("overlay"), &last_lol_win)
+                        {
+                            if win_info.found && win_info.is_minimized {
+                                let _ = overlay.hide();
+                                overlay_vis_state = false;
+                            } else if overlay_should_sync {
+                                let locked = state_api.overlay_locked.load(Ordering::Relaxed);
+                                position_overlay_for_lol(&overlay, win_info, locked, true);
+                                overlay_vis_state = true;
+                            }
+                        }
+                    } else if overlay_vis_state {
+                        if let Some(overlay) = app_api.get_webview_window("overlay") {
+                            let _ = overlay.hide();
+                        }
+                        overlay_vis_state = false;
+                    }
+
+                    if lol_win_changed
+                        || state_api.status.read().await.overlay_visible != overlay_vis_state
+                    {
+                        let mut st = state_api.status.write().await;
+                        st.lol_window = last_lol_win.clone();
+                        st.overlay_visible = overlay_vis_state;
+                        emit_status(&app_api, &st);
                     }
 
                     let vision_latest = state_api.last_minimap.read().await.clone();
@@ -431,17 +490,33 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     if was_in_game {
                         was_in_game = false;
                         tab_trigger_api.disarm();
+                        if !state_api.overlay_manual_show.load(Ordering::Relaxed) {
+                            if let Some(overlay) = app_api.get_webview_window("overlay") {
+                                let _ = overlay.hide();
+                            }
+                        }
                         if let Some(last_snap) = prev_snap.take() {
                             let _ = match_end_tx.send(last_snap);
                         }
                         let mut st = state_api.status.write().await;
                         st.phase = "ended".to_string();
                         st.tab_status = "idle".to_string();
+                        st.lol_window = last_lol_win.clone();
+                        if !state_api.overlay_manual_show.load(Ordering::Relaxed) {
+                            st.overlay_visible = false;
+                        }
                         emit_status(&app_api, &st);
                     } else {
-                        let mut st = state_api.status.write().await;
-                        if st.phase != "waiting" && st.phase != "ended" {
-                            st.phase = "waiting".to_string();
+                        let need_phase_upd = {
+                            let st = state_api.status.read().await;
+                            st.phase != "waiting" && st.phase != "ended"
+                        };
+                        if need_phase_upd || lol_win_changed {
+                            let mut st = state_api.status.write().await;
+                            if st.phase != "waiting" && st.phase != "ended" {
+                                st.phase = "waiting".to_string();
+                            }
+                            st.lol_window = last_lol_win.clone();
                             emit_status(&app_api, &st);
                         }
                     }
@@ -901,6 +976,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
 }
 
 pub async fn stop_coaching(app: AppHandle, state: Arc<SharedCoachState>) {
+    state.overlay_manual_show.store(false, Ordering::Relaxed);
     if let Some(overlay) = app.get_webview_window("overlay") {
         let _ = overlay.hide();
     }
@@ -911,6 +987,7 @@ pub async fn stop_coaching(app: AppHandle, state: Arc<SharedCoachState>) {
         st.agy_busy = false;
         st.vision_busy = false;
         st.tab_status = "idle".to_string();
+        st.overlay_visible = false;
         emit_status(&app, &st);
     }
     if let Some(ref tt) = *state.tab_trigger.read().await {
