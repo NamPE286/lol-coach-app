@@ -194,12 +194,13 @@ export const BuildPathGrid: React.FC<BuildPathGridProps> = ({
           <ShieldCheck className="w-3.5 h-3.5 text-[#0AC8B9]" />
           {t.buildPathTitle}
         </span>
-        {buildHint && (
-          <span className="text-[10px] text-[#CDFAFA] truncate max-w-[55%]">
-            {buildHint}
-          </span>
-        )}
       </div>
+
+      {buildHint && (
+        <div className="mb-1.5">
+          <BuildHintBadge hint={buildHint} compact={compact} />
+        </div>
+      )}
 
       <div
         className={

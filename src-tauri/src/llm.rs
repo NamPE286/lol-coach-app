@@ -155,7 +155,8 @@ impl MatchConversation {
 
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
 
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -666,6 +667,25 @@ RULES:\n\
         ));
     }
 
+    let is_match_start = trigger.contains("MatchStart") || (is_first_turn && snap.game_time_secs <= 45);
+    if is_match_start {
+        let starter_hint_example = if game_lang.eq_ignore_ascii_case("vi") {
+            "e.g. \"Mua ngay (500g): Khiên Doran + Bình Máu + Mắt Vật Tổ\""
+        } else {
+            "e.g. \"Buy now (500g): Doran's Shield + Health Potion + Stealth Ward\""
+        };
+        parts.push(format!(
+            "MATCH_START_BRIEFING (URGENT — FOUNTAIN GATE OPENS AT 00:15!):\n\
+The match JUST started! Analyze BOTH 5v5 team compositions (ALLIES vs ENEMIES), your lane matchup, and your starting `Gold`.\n\
+Output IMMEDIATELY so the player buys BEFORE leaving fountain:\n\
+- `priority`: \"opportunity\" (or \"warn\" if hard-countered), `importance`: 5, `is_macro`: false (so TTS speaks the starter buy immediately!).\n\
+- `build_hint`: EXACT starter item(s) + trinket to buy right now in fountain ({starter_hint_example}).\n\
+- `build_path`: Full 5-6 COMPLETED/MAJOR items in purchase order tailored to the enemy team comp.\n\
+- `tts`: Concise 6-15 words naming the EXACT starter item(s) to buy right now + opening level-1/lane plan.\n\
+- `chat`: 3 compact lines: (1) Comp & Matchup, (2) Fountain Starter Buy, (3) Opening Lane/Jungle Gameplan."
+        ));
+    }
+
     parts.push("Respond with ONE JSON object now.".to_string());
     parts.join("\n")
 }
@@ -765,6 +785,14 @@ fn default_importance_for_priority(priority: &str) -> u8 {
 }
 
 pub fn parse_strat_response(raw: &str, vietnamese_tts: bool) -> StratLlmPayload {
+    parse_strat_response_ex(raw, vietnamese_tts, false)
+}
+
+pub fn parse_strat_response_ex(
+    raw: &str,
+    vietnamese_tts: bool,
+    force_speak_tts: bool,
+) -> StratLlmPayload {
     let macro_tts = if vietnamese_tts {
         "Xem tin nhắn coach"
     } else {
@@ -798,7 +826,7 @@ pub fn parse_strat_response(raw: &str, vietnamese_tts: bool) -> StratLlmPayload 
                 })
                 .collect();
 
-            if p.is_macro && !p.tts.eq_ignore_ascii_case(macro_tts) {
+            if !force_speak_tts && p.is_macro && !p.tts.eq_ignore_ascii_case(macro_tts) {
                 p.tts = macro_tts.to_string();
             }
             if p.chat.trim().is_empty() {
@@ -1293,5 +1321,48 @@ mod tests {
         assert_eq!(parsed_str.build_path.len(), 2);
         assert_eq!(parsed_str.build_path[0].name, "Stridebreaker");
         assert_eq!(parsed_str.build_path[1].name, "Plated Steelcaps");
+    }
+
+    #[test]
+    fn test_match_start_prompt_and_force_speak_tts() {
+        let snap = MatchSnapshot {
+            in_game: true,
+            game_time_secs: 3,
+            game_time: "00:03".into(),
+            game_mode: "CLASSIC".into(),
+            me: None,
+            current_hp: 620,
+            max_hp: 620,
+            hp_pct: 100,
+            current_gold: 500,
+            allies: vec![],
+            enemies: vec![],
+            recent_objectives: vec![],
+        };
+        let prompt = build_strat_prompt(
+            true,
+            "MatchStart",
+            &snap,
+            &[],
+            None,
+            None,
+            None,
+            &[],
+            &[],
+            None,
+            None,
+            None,
+            "vi",
+            "vi",
+            "vi",
+        );
+        assert!(prompt.contains("MATCH_START_BRIEFING"));
+
+        let raw = r#"{"priority":"opportunity","importance":5,"tts":"Mua Khiên Doran và Bình Máu, đánh an toàn chờ cấp 6","chat":"Mua Khiên Doran + Bình Máu","build_hint":"Mua ngay: Khiên Doran","is_macro":true}"#;
+        let parsed = parse_strat_response_ex(raw, true, true);
+        assert_eq!(
+            parsed.tts,
+            "Mua Khiên Doran và Bình Máu, đánh an toàn chờ cấp 6"
+        );
     }
 }

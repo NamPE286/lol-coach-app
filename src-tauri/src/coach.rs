@@ -5,7 +5,7 @@ use crate::input::{
 };
 use crate::llm::{
     analyze_vision_stateless, answer_voice_out_of_game, build_strat_prompt,
-    generate_post_match_insight, parse_strat_response, MatchConversation, StratLlmPayload,
+    generate_post_match_insight, parse_strat_response_ex, MatchConversation, StratLlmPayload,
 };
 use crate::lol_api::{build_lol_http_client, fetch_live_game, normalize_snapshot};
 use crate::models::{
@@ -401,6 +401,10 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
 
             match curr {
                 Some(snap) => {
+                    // Store live snapshot BEFORE emitting MatchStart so Task 4 sees it immediately
+                    *state_api.snapshot.write().await = Some(snap.clone());
+                    let _ = app_api.emit("lol:state", snap.clone());
+
                     let entered_match = !was_in_game;
                     tab_trigger_api.set_in_game(true);
                     if entered_match {
@@ -613,8 +617,6 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         }
                     }
 
-                    *state_api.snapshot.write().await = Some(snap.clone());
-                    let _ = app_api.emit("lol:state", snap.clone());
                     prev_snap = Some(snap);
                     tokio::time::sleep(Duration::from_millis(1000)).await;
                 }
@@ -622,6 +624,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     tab_trigger_api.set_in_game(false);
                     if was_in_game {
                         was_in_game = false;
+                        *state_api.snapshot.write().await = None;
                         tab_trigger_api.disarm();
                         tab_trigger_api.reset_capture_history();
                         tab_trigger_api.reset_action_state();
@@ -658,7 +661,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                             emit_status(&app_api, &st);
                         }
                     }
-                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    tokio::time::sleep(Duration::from_millis(500)).await;
                 }
             }
         }
@@ -1177,6 +1180,13 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         let mut last_strat_at = Instant::now();
         let mut goal_seq: u32 = 0;
 
+        // Pre-warm one headless MatchConversation session while waiting so 00:00 MatchStart fires with zero spawn delay
+        let init_model = state_strat.config.read().await.strat_model.clone();
+        if let Ok(c) = MatchConversation::spawn(&init_model, None).await {
+            saved_cid = c.conversation_id();
+            match_conv = Some(c);
+        }
+
         loop {
             if !state_strat.status.read().await.running {
                 break;
@@ -1271,6 +1281,13 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 tokio::spawn(async move {
                     run_post_match_insight_task(app_ins, state_ins).await;
                 });
+
+                // Pre-warm a clean session for the next match
+                let next_model = state_strat.config.read().await.strat_model.clone();
+                if let Ok(c) = MatchConversation::spawn(&next_model, None).await {
+                    saved_cid = c.conversation_id();
+                    match_conv = Some(c);
+                }
                 continue;
             }
 
@@ -1364,6 +1381,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             };
             let current_build_path = state_strat.build_path.read().await.clone();
             let is_voice = sig.voice_audio_path.is_some();
+            let is_match_start = sig.trigger.contains("MatchStart");
             let prompt_snap = snap.clone();
             let prompt = build_strat_prompt(
                 is_first_turn,
@@ -1402,16 +1420,17 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         saved_cid = turn.conversation_id.clone();
                     }
 
-                    let parsed = parse_strat_response(&turn.response, vi_tts);
+                    let parsed =
+                        parse_strat_response_ex(&turn.response, vi_tts, is_voice || is_match_start);
 
-                    // Reconcile & interpolate LLM advice against LIVE state after turn latency (skip overwrite for direct Voice Q&A)
+                    // Reconcile & interpolate LLM advice against LIVE state after turn latency (skip overwrite for direct Voice Q&A & MatchStart briefing)
                     let latest_snap = state_strat
                         .snapshot
                         .read()
                         .await
                         .clone()
                         .unwrap_or_else(|| prompt_snap.clone());
-                    let reconciled = if is_voice {
+                    let reconciled = if is_voice || is_match_start {
                         ReconciledStrat {
                             priority: parsed.priority.clone(),
                             importance: parsed.importance,
@@ -1434,10 +1453,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         )
                     };
 
-                    let urgent_tts =
-                        is_voice || matches!(reconciled.priority.as_str(), "danger" | "opportunity");
+                    let urgent_tts = is_voice
+                        || is_match_start
+                        || matches!(reconciled.priority.as_str(), "danger" | "opportunity");
                     if !reconciled.suppress_tts && !reconciled.tts.trim().is_empty() {
-                        let ttl = if is_voice {
+                        let ttl = if is_voice || is_match_start {
                             12_000
                         } else if urgent_tts {
                             4000
@@ -1558,9 +1578,9 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     let _ = app_strat.emit("lol:strat", call);
                     let _ = app_strat.emit("lol:strats_sync", synced_list);
 
-                    // Briefly auto-peek overlay for 5s when a new pending quest arrives (even without holding TAB)
+                    // Briefly auto-peek overlay when a new pending quest arrives (9s at MatchStart so starter buy + build path show before fountain gate opens, 5s otherwise)
                     if is_pending_call && cfg.overlay_enabled {
-                        let peek_ms: u64 = 5_000;
+                        let peek_ms: u64 = if is_match_start { 9_000 } else { 5_000 };
                         let expires_at = now_epoch_ms() + peek_ms;
                         state_strat
                             .overlay_peek_until_ms
