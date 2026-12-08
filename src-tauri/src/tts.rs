@@ -24,7 +24,12 @@ pub fn ensure_rustls_provider() {
 
 #[derive(Debug)]
 enum TtsCommand {
-    Speak { text: String, urgent: bool },
+    Speak {
+        text: String,
+        urgent: bool,
+        enqueued_at: Instant,
+        max_age_ms: u64,
+    },
     SetRate(i32),
     SetProvider(String),
     SetLanguage(String),
@@ -257,6 +262,8 @@ impl TtsEngine {
                         TtsCommand::Speak {
                             mut text,
                             mut urgent,
+                            mut enqueued_at,
+                            mut max_age_ms,
                         } => {
                             // Drain any stale queued items; keep the latest urgent or most recent item
                             while let Ok(next_cmd) = rx.try_recv() {
@@ -282,16 +289,25 @@ impl TtsEngine {
                                     TtsCommand::Speak {
                                         text: next_text,
                                         urgent: next_urgent,
+                                        enqueued_at: next_at,
+                                        max_age_ms: next_ttl,
                                     } => {
                                         if next_urgent || !urgent {
                                             text = next_text;
                                             urgent = next_urgent;
+                                            enqueued_at = next_at;
+                                            max_age_ms = next_ttl;
                                         }
                                     }
                                 }
                             }
 
                             if !enabled_worker.load(Ordering::Relaxed) {
+                                continue;
+                            }
+
+                            if max_age_ms > 0 && enqueued_at.elapsed().as_millis() as u64 > max_age_ms
+                            {
                                 continue;
                             }
 
@@ -337,6 +353,13 @@ impl TtsEngine {
                                     }
                                     fetched
                                 };
+
+                                // Drop stale speech right before playback if cloud synth took too long
+                                if max_age_ms > 0
+                                    && enqueued_at.elapsed().as_millis() as u64 > max_age_ms
+                                {
+                                    continue;
+                                }
 
                                 if let Some(mp3_bytes) = mp3_opt {
                                     if let (Ok(sink), Ok(decoder)) = (
@@ -412,12 +435,19 @@ impl TtsEngine {
 
     /// Non-blocking async TTS dispatch (<1ms). Never uses beep sounds.
     pub fn speak_async(&self, text: impl Into<String>, urgent: bool) {
+        let ttl = if urgent { 5000 } else { 8000 };
+        self.speak_async_with_ttl(text, urgent, ttl);
+    }
+
+    pub fn speak_async_with_ttl(&self, text: impl Into<String>, urgent: bool, max_age_ms: u64) {
         if !self.enabled.load(Ordering::Relaxed) {
             return;
         }
         let _ = self.tx.send(TtsCommand::Speak {
             text: text.into(),
             urgent,
+            enqueued_at: Instant::now(),
+            max_age_ms,
         });
     }
 

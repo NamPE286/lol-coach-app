@@ -1,9 +1,11 @@
 use crate::capture::{capture_region, CaptureMode};
 use crate::events::EventTracker;
-use crate::input::{should_prompt_for_tab, TabTrigger};
+use crate::input::{
+    now_epoch_ms, should_prompt_for_tab, LiveActionState, TabTrigger,
+};
 use crate::llm::{
     analyze_vision_stateless, build_strat_prompt, generate_post_match_insight,
-    parse_strat_response, MatchConversation,
+    parse_strat_response, MatchConversation, StratLlmPayload,
 };
 use crate::lol_api::{build_lol_http_client, fetch_live_game, normalize_snapshot};
 use crate::models::{
@@ -16,6 +18,7 @@ use crate::window_tracker::{
     position_overlay_for_lol,
 };
 use chrono::Local;
+use std::collections::HashSet;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -48,6 +51,7 @@ pub struct SharedCoachState {
     pub tts: TtsEngine,
     pub overlay_locked: Arc<AtomicBool>,
     pub overlay_manual_show: Arc<AtomicBool>,
+    pub overlay_custom_position: Arc<AtomicBool>,
     pub tab_trigger: RwLock<Option<Arc<TabTrigger>>>,
     pub strat_tx: RwLock<Option<mpsc::UnboundedSender<StratSignal>>>,
     pub worker_handles: RwLock<Vec<JoinHandle<()>>>,
@@ -78,6 +82,7 @@ impl SharedCoachState {
             tts,
             overlay_locked: Arc::new(AtomicBool::new(true)),
             overlay_manual_show: Arc::new(AtomicBool::new(false)),
+            overlay_custom_position: Arc::new(AtomicBool::new(false)),
             tab_trigger: RwLock::new(None),
             strat_tx: RwLock::new(None),
             worker_handles: RwLock::new(Vec::new()),
@@ -309,7 +314,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
 
     let app_tab = app.clone();
     let state_tab = state.clone();
-    let (tab_trigger, mut tab_rx) = TabTrigger::spawn(state.tts.clone(), move |tab_st| {
+    let (tab_trigger, mut tab_rx, mut action_rx) = TabTrigger::spawn(state.tts.clone(), move |tab_st| {
         let app_c = app_tab.clone();
         let state_c = state_tab.clone();
         let tab_st_owned = tab_st.to_string();
@@ -373,6 +378,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         was_in_game = true;
                         tracker.reset();
                         tab_trigger_api.reset_capture_history();
+                        tab_trigger_api.reset_action_state();
                         state_api.events.write().await.clear();
                         state_api.strats.write().await.clear();
                         state_api.timeline.write().await.clear();
@@ -419,7 +425,15 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                 overlay_vis_state = false;
                             } else if overlay_should_sync {
                                 let locked = state_api.overlay_locked.load(Ordering::Relaxed);
-                                position_overlay_for_lol(&overlay, win_info, locked, true);
+                                let custom_pos =
+                                    state_api.overlay_custom_position.load(Ordering::Relaxed);
+                                position_overlay_for_lol(
+                                    &overlay,
+                                    win_info,
+                                    locked,
+                                    custom_pos,
+                                    true,
+                                );
                                 overlay_vis_state = true;
                             }
                         }
@@ -561,6 +575,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         was_in_game = false;
                         tab_trigger_api.disarm();
                         tab_trigger_api.reset_capture_history();
+                        tab_trigger_api.reset_action_state();
                         if !state_api.overlay_manual_show.load(Ordering::Relaxed) {
                             if let Some(overlay) = app_api.get_webview_window("overlay") {
                                 let _ = overlay.hide();
@@ -593,6 +608,104 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     }
                     tokio::time::sleep(Duration::from_millis(1500)).await;
                 }
+            }
+        }
+    });
+
+    // ---------- Task 1b: Player Keystroke Action Telemetry & 0ms Recall/Shop Reflex ----------
+    let app_act = app.clone();
+    let state_act = state.clone();
+    let strat_tx_act = strat_tx.clone();
+    let h_act = tokio::spawn(async move {
+        while let Some(act) = action_rx.recv().await {
+            if !state_act.status.read().await.running {
+                break;
+            }
+            let snap_opt = state_act.snapshot.read().await.clone();
+            let game_time = snap_opt
+                .as_ref()
+                .map(|s| s.game_time.as_str())
+                .unwrap_or("00:00")
+                .to_string();
+
+            let ev = TrackedEvent {
+                id: Uuid::new_v4().to_string(),
+                game_time: game_time.clone(),
+                kind: act.kind.clone(),
+                severity: if act.kind == "RecallStarted" || act.kind == "ShopToggled" {
+                    "info".to_string()
+                } else {
+                    "warn".to_string()
+                },
+                summary: act.detail.clone(),
+                urgent_llm: act.urgent_llm,
+            };
+
+            let _ = app_act.emit("lol:event", ev.clone());
+            {
+                let mut ev_log = state_act.events.write().await;
+                ev_log.push(ev.clone());
+                if ev_log.len() > 200 {
+                    let drain = ev_log.len() - 200;
+                    ev_log.drain(0..drain);
+                }
+            }
+
+            if act.kind == "RecallStarted" {
+                let vi_tts = state_act.tts.is_vietnamese();
+                // Auto-complete any pending recall objective immediately on pressing B
+                let updated_sync = {
+                    let mut log = state_act.strats.write().await;
+                    let mut changed = false;
+                    for g in log.iter_mut() {
+                        if g.status == "pending" && text_advises_recall(&g.chat, &g.tts) {
+                            g.status = "completed".to_string();
+                            g.status_reason = Some(if vi_tts {
+                                "Đã bấm B biến về".to_string()
+                            } else {
+                                "Pressed B to recall".to_string()
+                            });
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        Some(log.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(synced) = updated_sync {
+                    let _ = app_act.emit("lol:strats_sync", synced);
+                }
+
+                // 0ms local TTS reflex telling player what item to buy while channeling recall
+                if let Some(ref snap) = snap_opt {
+                    if snap.current_gold >= 400 {
+                        if let Some(ref hint) = *state_act.latest_build_hint.read().await {
+                            let item_hint = hint
+                                .split(':')
+                                .last()
+                                .map(str::trim)
+                                .unwrap_or(hint.as_str());
+                            if !item_hint.is_empty() {
+                                let msg = if vi_tts {
+                                    format!("Đang biến về, lên {item_hint}")
+                                } else {
+                                    format!("Recalling, buy {item_hint}")
+                                };
+                                state_act.tts.speak_async_with_ttl(msg, true, 4000);
+                            }
+                        }
+                    }
+                }
+            }
+
+            let gold = snap_opt.as_ref().map(|s| s.current_gold).unwrap_or(0);
+            if act.kind == "RecallStarted" || (act.kind == "ShopToggled" && gold >= 600) {
+                let _ = strat_tx_act.send(StratSignal {
+                    trigger: format!("Keystroke{}", act.kind),
+                    events: vec![ev],
+                });
             }
         }
     });
@@ -915,11 +1028,45 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             let tab = state_strat.last_tab.read().await.clone();
             let tab_age_secs = tab_trigger_strat.seconds_since_last_capture();
             let vi_tts = state_strat.tts.is_vietnamese();
+            let now_ms = now_epoch_ms();
+            let action_summary = tab_trigger_strat.action_state().summary_line(now_ms);
             let effective_game_lang = if cfg.game_language.eq_ignore_ascii_case("auto") {
                 state_strat.status.read().await.detected_game_language.clone()
             } else {
                 cfg.game_language.clone()
             };
+
+            // Merge trigger events with rolling recent window (last 20s of game time)
+            // so events occurring while the previous LLM turn was in flight are NEVER missed.
+            let mut merged_events = sig.events;
+            let mut seen_ids: HashSet<String> =
+                merged_events.iter().map(|e| e.id.clone()).collect();
+            let recent_window = {
+                let ev_log = state_strat.events.read().await;
+                ev_log
+                    .iter()
+                    .rev()
+                    .take(12)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            let mut in_flight_count = 0usize;
+            let min_time_secs = snap.game_time_secs.saturating_sub(20);
+            for ev in recent_window.into_iter().rev() {
+                if !seen_ids.contains(&ev.id) && parse_mmss_secs(&ev.game_time) >= min_time_secs {
+                    seen_ids.insert(ev.id.clone());
+                    merged_events.push(ev);
+                    in_flight_count += 1;
+                }
+            }
+            let latency_note = if in_flight_count > 0 {
+                Some(format!(
+                    "Included {in_flight_count} recent event(s) from the last 20s window — check PLAYER_ACTIONS & state before advising."
+                ))
+            } else {
+                None
+            };
+
             let active_goals: Vec<StratCall> = {
                 let log = state_strat.strats.read().await;
                 if log.is_empty() {
@@ -930,15 +1077,18 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     .cloned()
                     .collect()
             };
+            let prompt_snap = snap.clone();
             let prompt = build_strat_prompt(
                 is_first_turn,
                 &sig.trigger,
                 &snap,
-                &sig.events,
+                &merged_events,
                 minimap.as_ref(),
                 tab.as_ref(),
                 tab_age_secs,
                 &active_goals,
+                action_summary.as_deref(),
+                latency_note.as_deref(),
                 &cfg.ui_language,
                 &effective_game_lang,
                 &cfg.tts_language,
@@ -964,9 +1114,31 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     }
 
                     let parsed = parse_strat_response(&turn.response, vi_tts);
-                    let urgent_tts = matches!(parsed.priority.as_str(), "danger" | "opportunity");
-                    if !parsed.tts.trim().is_empty() {
-                        state_strat.tts.speak_async(parsed.tts.clone(), urgent_tts);
+
+                    // Reconcile & interpolate LLM advice against LIVE state after turn latency
+                    let latest_snap = state_strat
+                        .snapshot
+                        .read()
+                        .await
+                        .clone()
+                        .unwrap_or_else(|| prompt_snap.clone());
+                    let live_actions = tab_trigger_strat.action_state();
+                    let reconciled = reconcile_strat_with_live_state(
+                        &parsed,
+                        &prompt_snap,
+                        &latest_snap,
+                        &live_actions,
+                        now_epoch_ms(),
+                        vi_tts,
+                    );
+
+                    let urgent_tts =
+                        matches!(reconciled.priority.as_str(), "danger" | "opportunity");
+                    if !reconciled.suppress_tts && !reconciled.tts.trim().is_empty() {
+                        let ttl = if urgent_tts { 4000 } else { 7000 };
+                        state_strat
+                            .tts
+                            .speak_async_with_ttl(reconciled.tts.clone(), urgent_tts, ttl);
                     }
 
                     if parsed.request_tab && cfg.vision_enabled {
@@ -993,16 +1165,20 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     let call = StratCall {
                         id: Uuid::new_v4().to_string(),
                         short_id: format!("G{goal_seq}"),
-                        importance: parsed.importance,
-                        status: "pending".to_string(),
-                        status_reason: None,
-                        created_game_secs: snap.game_time_secs,
-                        game_time: snap.game_time.clone(),
+                        importance: reconciled.importance,
+                        status: reconciled.initial_status,
+                        status_reason: reconciled.status_reason,
+                        created_game_secs: latest_snap.game_time_secs,
+                        game_time: latest_snap.game_time.clone(),
                         timestamp: Local::now().format("%H:%M:%S").to_string(),
                         trigger: sig.trigger,
-                        priority: parsed.priority,
-                        tts: parsed.tts,
-                        chat: parsed.chat,
+                        priority: reconciled.priority,
+                        tts: if reconciled.suppress_tts {
+                            String::new()
+                        } else {
+                            reconciled.tts
+                        },
+                        chat: reconciled.chat,
                         build_hint: build_hint_opt,
                         is_macro: parsed.is_macro,
                         latency_ms: turn.latency_ms,
@@ -1032,9 +1208,20 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                 };
                             }
                         }
+                        if reconciled.mark_pending_recalls_done {
+                            for g in log.iter_mut() {
+                                if g.status == "pending" && text_advises_recall(&g.chat, &g.tts) {
+                                    g.status = "completed".to_string();
+                                    g.status_reason = Some(if vi_tts {
+                                        "Đã biến về thành công".to_string()
+                                    } else {
+                                        "Recall completed".to_string()
+                                    });
+                                }
+                            }
+                        }
                         log.insert(0, call.clone());
                         if log.len() > 60 {
-                            // Keep pending goals prioritized when trimming oldest entries
                             let mut pending_first: Vec<StratCall> =
                                 log.iter().filter(|g| g.status == "pending").cloned().collect();
                             let others: Vec<StratCall> =
@@ -1066,8 +1253,263 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         }
     });
 
-    *state.worker_handles.write().await = vec![h_api, h_vis, h_tab_proc, h_strat];
+    *state.worker_handles.write().await = vec![h_api, h_act, h_vis, h_tab_proc, h_strat];
     Ok(())
+}
+
+fn parse_mmss_secs(mmss: &str) -> u64 {
+    let mut parts = mmss.split(':');
+    let m = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let s = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    m * 60 + s
+}
+
+pub fn text_advises_recall(chat: &str, tts: &str) -> bool {
+    let combined = format!("{} {}", chat.to_lowercase(), tts.to_lowercase());
+    ["biến về", "về nhà", "về mua", "recall", "reset base", "back to base"]
+        .iter()
+        .any(|kw| combined.contains(kw))
+}
+
+fn text_advises_fight_or_dive(chat: &str, tts: &str) -> bool {
+    let combined = format!("{} {}", chat.to_lowercase(), tts.to_lowercase());
+    ["dive", "băng trụ", "all-in", "đánh luôn", "đánh tiếp", "kill ", "fight "]
+        .iter()
+        .any(|kw| combined.contains(kw))
+}
+
+#[derive(Debug, Clone)]
+pub struct ReconciledStrat {
+    pub priority: String,
+    pub importance: u8,
+    pub tts: String,
+    pub chat: String,
+    pub suppress_tts: bool,
+    pub initial_status: String,
+    pub status_reason: Option<String>,
+    pub mark_pending_recalls_done: bool,
+}
+
+/// Interpolates & corrects an LLM response against live game telemetry captured while the LLM was in flight.
+pub fn reconcile_strat_with_live_state(
+    parsed: &StratLlmPayload,
+    prompt_snap: &MatchSnapshot,
+    latest_snap: &MatchSnapshot,
+    live_actions: &LiveActionState,
+    now_ms: u64,
+    vi_tts: bool,
+) -> ReconciledStrat {
+    let mut out = ReconciledStrat {
+        priority: parsed.priority.clone(),
+        importance: parsed.importance,
+        tts: parsed.tts.clone(),
+        chat: parsed.chat.clone(),
+        suppress_tts: false,
+        initial_status: "pending".to_string(),
+        status_reason: None,
+        mark_pending_recalls_done: false,
+    };
+
+    let prompt_dead = prompt_snap.me.as_ref().map(|m| m.is_dead).unwrap_or(false);
+    let latest_dead = latest_snap.me.as_ref().map(|m| m.is_dead).unwrap_or(false);
+
+    // 1. Player died while LLM turn was in flight -> suppress stale live action, interpolate shop/respawn advice
+    if !prompt_dead && latest_dead {
+        let item = parsed
+            .build_hint
+            .split(':')
+            .last()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        out.initial_status = "failed".to_string();
+        out.status_reason = Some(if vi_tts {
+            "Đã nằm xuống trong lúc xử lý".to_string()
+        } else {
+            "Died while turn was in flight".to_string()
+        });
+        if let Some(it) = item {
+            out.tts = if vi_tts {
+                format!("Chờ hồi sinh, lên {it}")
+            } else {
+                format!("Dead, buy {it}")
+            };
+        } else {
+            out.suppress_tts = true;
+        }
+        return out;
+    }
+
+    // 2. Player already pressed B (recalling) OR returned to fountain (HP jumped to full) while LLM advised recalling
+    let back_at_fountain = !latest_dead
+        && prompt_snap.hp_pct <= 75
+        && latest_snap.hp_pct >= 95;
+    let recalling_now = !latest_dead && live_actions.is_recalling_recently(now_ms, 10_000);
+    if (recalling_now || back_at_fountain) && text_advises_recall(&parsed.chat, &parsed.tts) {
+        out.mark_pending_recalls_done = true;
+        out.initial_status = "completed".to_string();
+        out.status_reason = Some(if back_at_fountain {
+            if vi_tts {
+                "Đã biến về bệ đá cổ".to_string()
+            } else {
+                "Returned to fountain".to_string()
+            }
+        } else if vi_tts {
+            "Đang biến về (đã bấm B)".to_string()
+        } else {
+            "Already recalling (B)".to_string()
+        });
+        let item = parsed
+            .build_hint
+            .split(':')
+            .last()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(it) = item {
+            out.tts = if vi_tts {
+                format!("Mua {it} rồi ra đường")
+            } else {
+                format!("Buy {it} and push")
+            };
+        } else {
+            out.suppress_tts = true;
+        }
+        return out;
+    }
+
+    // 3. Player HP plummeted during LLM latency while LLM gave aggressive callout -> override to survival
+    if !latest_dead
+        && prompt_snap.hp_pct > 35
+        && latest_snap.hp_pct <= 28
+        && (parsed.priority == "opportunity" || text_advises_fight_or_dive(&parsed.chat, &parsed.tts))
+    {
+        out.priority = "danger".to_string();
+        out.importance = 5;
+        out.tts = if vi_tts {
+            "Máu yếu rồi, lùi ngay!".to_string()
+        } else {
+            "Low HP now, back off!".to_string()
+        };
+        out.chat = format!(
+            "[{}] {}",
+            if vi_tts { "Hiệu chỉnh HP thấp" } else { "Low HP override" },
+            out.chat
+        );
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{ItemSnapshot, PlayerSnapshot};
+
+    fn mk_snap(hp_pct: u32, dead: bool) -> MatchSnapshot {
+        let me = PlayerSnapshot {
+            in_game_name: "NamPE15".into(),
+            champion: "Garen".into(),
+            display_label: "Garen (NamPE15)".into(),
+            team: "ORDER".into(),
+            is_ally: true,
+            is_me: true,
+            position: "TOP".into(),
+            level: 7,
+            kills: 2,
+            deaths: if dead { 1 } else { 0 },
+            assists: 1,
+            cs: 55,
+            is_dead: dead,
+            respawn_secs: if dead { 15 } else { 0 },
+            items: vec![ItemSnapshot {
+                id: 3006,
+                name: "Berserker's Greaves".into(),
+            }],
+        };
+        MatchSnapshot {
+            in_game: true,
+            game_time_secs: 420,
+            game_time: "07:00".into(),
+            game_mode: "SWIFTPLAY".into(),
+            me: Some(me.clone()),
+            current_hp: hp_pct * 10,
+            max_hp: 1000,
+            hp_pct,
+            current_gold: 1350,
+            allies: vec![me],
+            enemies: vec![],
+            recent_objectives: vec![],
+        }
+    }
+
+    #[test]
+    fn test_reconcile_recall_pressed_during_llm_latency() {
+        let prompt_snap = mk_snap(32, false);
+        let latest_snap = mk_snap(30, false);
+        let actions = LiveActionState {
+            last_recall_ms: Some(100_000),
+            ..Default::default()
+        };
+        let parsed = StratLlmPayload {
+            priority: "warn".into(),
+            importance: 3,
+            tts: "Biến về ngay".into(),
+            chat: "Máu thấp, biến về mua đồ".into(),
+            build_hint: "Recommended -> Mobility: Stridebreaker".into(),
+            is_macro: false,
+            request_tab: false,
+            goal_updates: vec![],
+        };
+        let rec = reconcile_strat_with_live_state(
+            &parsed,
+            &prompt_snap,
+            &latest_snap,
+            &actions,
+            102_000,
+            true,
+        );
+        assert_eq!(rec.initial_status, "completed");
+        assert!(rec.mark_pending_recalls_done);
+        assert_eq!(rec.tts, "Mua Stridebreaker rồi ra đường");
+    }
+
+    #[test]
+    fn test_reconcile_died_and_hp_drop_during_llm_latency() {
+        let prompt_snap = mk_snap(60, false);
+        let dead_snap = mk_snap(0, true);
+        let parsed = StratLlmPayload {
+            priority: "opportunity".into(),
+            importance: 4,
+            tts: "Băng trụ ngay".into(),
+            chat: "Băng trụ Rumble".into(),
+            build_hint: String::new(),
+            is_macro: false,
+            request_tab: false,
+            goal_updates: vec![],
+        };
+        let rec_dead = reconcile_strat_with_live_state(
+            &parsed,
+            &prompt_snap,
+            &dead_snap,
+            &LiveActionState::default(),
+            100_000,
+            true,
+        );
+        assert_eq!(rec_dead.initial_status, "failed");
+        assert!(rec_dead.suppress_tts);
+
+        let low_hp_snap = mk_snap(20, false);
+        let rec_low = reconcile_strat_with_live_state(
+            &parsed,
+            &prompt_snap,
+            &low_hp_snap,
+            &LiveActionState::default(),
+            100_000,
+            true,
+        );
+        assert_eq!(rec_low.priority, "danger");
+        assert_eq!(rec_low.importance, 5);
+        assert_eq!(rec_low.tts, "Máu yếu rồi, lùi ngay!");
+    }
 }
 
 pub async fn stop_coaching(app: AppHandle, state: Arc<SharedCoachState>) {

@@ -94,8 +94,13 @@ export function getUiStrings(lang: string | undefined) {
     eventsChronologyTitle: en ? "Match Events Log" : "Diễn biến trận đấu",
     // Overlay
     dragToMove: en
-      ? "DRAG TO POSITION · Click Lock when done"
-      : "KÉO ĐỂ ĐẶT VỊ TRÍ · Bấm Khóa khi xong",
+      ? "DRAG HERE TO MOVE OVERLAY"
+      : "GIỮ & KÉO ĐỂ DI CHUYỂN OVERLAY",
+    lockOverlayBtn: en ? "Lock" : "Khóa",
+    resetPosBtn: en ? "Reset" : "Mặc định",
+    moveOverlayLabel: en ? "Move" : "Di chuyển",
+    lockOverlayLabel: en ? "Lock" : "Khóa lại",
+    questsTitle: en ? "TOP QUESTS" : "MỤC TIÊU HÀNG ĐẦU",
     pressTabOverlay: en ? "PRESS TAB FOR COACH (5s)" : "BẤM TAB GIÙM COACH (5s)",
     overlayWatching: en ? "LC · COACHING MATCH" : "LC · ĐANG THEO DÕI TRẬN",
     overlayReady: en ? "LC OVERLAY READY" : "LC OVERLAY SẴN SÀNG",

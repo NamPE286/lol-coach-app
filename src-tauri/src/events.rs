@@ -6,6 +6,8 @@ pub struct EventTracker {
     seen_event_ids: HashSet<u64>,
     last_low_hp_at: i64,
     last_gold_warn_at: i64,
+    last_recall_heal_at: i64,
+    last_shop_buy_at: i64,
     last_dragon_kill_secs: Option<u64>,
     announced_spawns: HashSet<String>,
     known_items: HashMap<String, HashSet<String>>,
@@ -23,6 +25,8 @@ impl EventTracker {
             seen_event_ids: HashSet::new(),
             last_low_hp_at: -999,
             last_gold_warn_at: -999,
+            last_recall_heal_at: -999,
+            last_shop_buy_at: -999,
             last_dragon_kill_secs: None,
             announced_spawns: HashSet::new(),
             known_items: HashMap::new(),
@@ -76,6 +80,46 @@ impl EventTracker {
                 format!("{label} critically low HP ({}%)", curr.hp_pct),
                 true,
             ));
+        }
+
+        // 1b. Fountain recall heal detection & Shop purchase detection
+        if let Some(prev_snap) = prev {
+            let prev_dead = prev_snap.me.as_ref().map(|m| m.is_dead).unwrap_or(false);
+            if !prev_dead && !me_dead && prev_snap.hp_pct <= 70 && curr.hp_pct >= 95
+                && (secs - self.last_recall_heal_at >= 15)
+            {
+                self.last_recall_heal_at = secs;
+                out.push(Self::mk_event(
+                    t,
+                    "RecallCompleted",
+                    "info",
+                    format!(
+                        "Returned to base & healed to full HP ({}% -> {}%)",
+                        prev_snap.hp_pct, curr.hp_pct
+                    ),
+                    true,
+                ));
+            }
+
+            if prev_snap.current_gold >= curr.current_gold + 250
+                && (secs - self.last_shop_buy_at >= 8)
+            {
+                let prev_items = prev_snap.me.as_ref().map(|m| &m.items);
+                let curr_items = curr.me.as_ref().map(|m| &m.items);
+                if prev_items != curr_items {
+                    self.last_shop_buy_at = secs;
+                    out.push(Self::mk_event(
+                        t,
+                        "ShopPurchased",
+                        "info",
+                        format!(
+                            "Purchased items at shop ({}g -> {}g)",
+                            prev_snap.current_gold, curr.current_gold
+                        ),
+                        true,
+                    ));
+                }
+            }
         }
 
         // 2. High unspent gold recall window (>= 1300g while alive)
@@ -345,5 +389,24 @@ mod tests {
         assert!(kinds.contains(&"PowerSpikeLevel"));
         assert!(kinds.contains(&"EnemyDied"));
         assert!(kinds.contains(&"DragonSpawnSoon"));
+    }
+
+    #[test]
+    fn test_detects_recall_completed_and_shop_purchase() {
+        let mut tracker = EventTracker::new();
+        let s1 = base_snap(300, 35, 1600, 7, false);
+        let _ = tracker.diff(None, &s1, None);
+
+        let mut s2 = base_snap(312, 98, 250, 7, false);
+        if let Some(ref mut me) = s2.me {
+            me.items.push(ItemSnapshot {
+                id: 3071,
+                name: "Black Cleaver".into(),
+            });
+        }
+        let events = tracker.diff(Some(&s1), &s2, None);
+        let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+        assert!(kinds.contains(&"RecallCompleted"));
+        assert!(kinds.contains(&"ShopPurchased"));
     }
 }

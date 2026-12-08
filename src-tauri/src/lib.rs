@@ -70,7 +70,8 @@ async fn update_config(
                     is_minimized: false,
                 });
             let locked = state.overlay_locked.load(Ordering::Relaxed);
-            window_tracker::position_overlay_for_lol(&overlay, &lol_win, locked, true);
+            let custom_pos = state.overlay_custom_position.load(Ordering::Relaxed);
+            window_tracker::position_overlay_for_lol(&overlay, &lol_win, locked, custom_pos, true);
             let mut st = state.status.write().await;
             st.overlay_visible = true;
             st.lol_window = Some(lol_win);
@@ -95,8 +96,9 @@ async fn set_overlay_visible(
     if let Some(overlay) = app.get_webview_window("overlay") {
         if visible {
             let locked = state.overlay_locked.load(Ordering::Relaxed);
+            let custom_pos = state.overlay_custom_position.load(Ordering::Relaxed);
             if let Some(ref w) = lol_win {
-                window_tracker::position_overlay_for_lol(&overlay, w, locked, true);
+                window_tracker::position_overlay_for_lol(&overlay, w, locked, custom_pos, true);
             } else {
                 window_tracker::apply_overlay_win32_style(&overlay, locked, true);
             }
@@ -122,6 +124,7 @@ async fn set_overlay_locked(
     state.overlay_locked.store(locked, Ordering::Relaxed);
     if !locked {
         state.overlay_manual_show.store(true, Ordering::Relaxed);
+        state.overlay_custom_position.store(true, Ordering::Relaxed);
     }
     let mut vis = state.status.read().await.overlay_visible;
     if let Some(overlay) = app.get_webview_window("overlay") {
@@ -134,6 +137,33 @@ async fn set_overlay_locked(
     let mut st = state.status.write().await;
     st.overlay_locked = locked;
     st.overlay_visible = vis;
+    let _ = app.emit("lol:engine_status", st.clone());
+    Ok(())
+}
+
+#[tauri::command]
+async fn reset_overlay_position(
+    app: AppHandle,
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<(), String> {
+    state.overlay_custom_position.store(false, Ordering::Relaxed);
+    state.overlay_locked.store(true, Ordering::Relaxed);
+    let lol_win = tokio::task::spawn_blocking(window_tracker::detect_lol_window)
+        .await
+        .ok();
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        if let Some(ref w) = lol_win {
+            window_tracker::position_overlay_for_lol(&overlay, w, true, false, true);
+        } else {
+            window_tracker::apply_overlay_win32_style(&overlay, true, true);
+        }
+    }
+    let mut st = state.status.write().await;
+    st.overlay_locked = true;
+    st.overlay_visible = true;
+    if lol_win.is_some() {
+        st.lol_window = lol_win;
+    }
     let _ = app.emit("lol:engine_status", st.clone());
     Ok(())
 }
@@ -278,6 +308,7 @@ pub fn run() {
             update_config,
             set_overlay_visible,
             set_overlay_locked,
+            reset_overlay_position,
             request_tab_now,
             trigger_strat_now,
             test_tts,

@@ -214,16 +214,27 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           onClick={onToggleOverlayLocked}
-          className={`flex items-center gap-1 px-2 py-1.5 rounded-[2px] border text-xs font-medium transition ${
+          title={
             overlayLocked
-              ? "hex-btn text-[#A09B8C]"
+              ? "Mở khóa để kéo di chuyển vị trí Overlay trong game"
+              : "Khóa lại Overlay (xuyên chuột khi đánh LoL)"
+          }
+          className={`flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] border text-xs font-medium transition ${
+            overlayLocked
+              ? "hex-btn text-[#A09B8C] hover:text-[#F0E6D2]"
               : "bg-[#C89B3C]/25 border-[#C89B3C] text-[#F0E6D2]"
           }`}
         >
           {overlayLocked ? (
-            <Lock className="w-3.5 h-3.5" />
+            <>
+              <Unlock className="w-3.5 h-3.5 text-[#C89B3C]" />{" "}
+              <span className="hidden xl:inline">{t.moveOverlayLabel}</span>
+            </>
           ) : (
-            <Unlock className="w-3.5 h-3.5" />
+            <>
+              <Lock className="w-3.5 h-3.5 text-[#F0E6D2]" />{" "}
+              <span className="hidden xl:inline">{t.lockOverlayLabel}</span>
+            </>
           )}
         </button>
 

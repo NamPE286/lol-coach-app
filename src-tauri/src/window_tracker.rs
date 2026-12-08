@@ -195,14 +195,14 @@ pub fn detect_lol_window() -> LolWindowInfo {
 }
 
 /// Computes an unobtrusive HUD-safe top-left overlay rect inside the LoL window.
-/// Sits below target frame & above chat box without covering minimap, ability bar, or center screen.
+/// Sized cleanly for top 3 active quests without covering minimap, ability bar, or center screen.
 pub fn compute_overlay_rect(lol: &LolWindowInfo) -> (i32, i32, u32, u32) {
     let lw = lol.width.max(1024) as f64;
     let lh = lol.height.max(600) as f64;
-    let w = (lw * 0.24).round().clamp(340.0, 500.0) as u32;
-    let h = (lh * 0.22).round().clamp(180.0, 260.0) as u32;
+    let w = (lw * 0.24).round().clamp(360.0, 500.0) as u32;
+    let h = (lh * 0.34).round().clamp(290.0, 390.0) as u32;
     let x = lol.x + (lw * 0.015).round() as i32;
-    let y = lol.y + (lh * 0.14).round() as i32;
+    let y = lol.y + (lh * 0.13).round() as i32;
     (x, y, w, h)
 }
 
@@ -214,11 +214,12 @@ pub fn apply_overlay_win32_style(overlay: &WebviewWindow, locked: bool, show: bo
         let hwnd = HWND(raw_hwnd.0 as _);
         unsafe {
             let prev_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let mut next_ex = prev_ex | (WS_EX_NOACTIVATE.0 as isize) | (WS_EX_TOOLWINDOW.0 as isize);
+            let mut next_ex = prev_ex | (WS_EX_TOOLWINDOW.0 as isize);
             if locked {
-                next_ex |= WS_EX_TRANSPARENT.0 as isize;
+                next_ex |= (WS_EX_TRANSPARENT.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
             } else {
-                next_ex &= !(WS_EX_TRANSPARENT.0 as isize);
+                // Allow native drag & click interaction in Move Mode
+                next_ex &= !((WS_EX_TRANSPARENT.0 as isize) | (WS_EX_NOACTIVATE.0 as isize));
             }
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
 
@@ -235,15 +236,11 @@ pub fn apply_overlay_win32_style(overlay: &WebviewWindow, locked: bool, show: bo
         if let Ok(raw_hwnd) = overlay.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as _);
             unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
+                let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+                if locked {
+                    flags |= SWP_NOACTIVATE;
+                }
+                let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
             }
         }
     }
@@ -253,9 +250,16 @@ pub fn position_overlay_for_lol(
     overlay: &WebviewWindow,
     lol: &LolWindowInfo,
     locked: bool,
+    custom_pos_set: bool,
     show: bool,
 ) {
-    if locked && lol.found && !lol.is_minimized && lol.width >= 640 && lol.height >= 480 {
+    if locked
+        && !custom_pos_set
+        && lol.found
+        && !lol.is_minimized
+        && lol.width >= 640
+        && lol.height >= 480
+    {
         let (x, y, w, h) = compute_overlay_rect(lol);
         let _ = overlay.set_size(Size::Physical(PhysicalSize::new(w, h)));
         let _ = overlay.set_position(Position::Physical(PhysicalPosition::new(x, y)));
@@ -375,7 +379,7 @@ mod tests {
             is_minimized: false,
         };
         let (x1, y1, w1, h1) = compute_overlay_rect(&win_1080);
-        assert_eq!((x1, y1, w1, h1), (29, 151, 461, 238));
+        assert_eq!((x1, y1, w1, h1), (29, 140, 461, 367));
 
         let win_1440_second_mon = LolWindowInfo {
             found: true,
@@ -388,9 +392,9 @@ mod tests {
         };
         let (x2, y2, w2, h2) = compute_overlay_rect(&win_1440_second_mon);
         assert_eq!(x2, 1920 + 38);
-        assert_eq!(y2, 120 + 202);
+        assert_eq!(y2, 120 + 187);
         assert_eq!(w2, 500); // clamped max width
-        assert_eq!(h2, 260); // clamped max height
+        assert_eq!(h2, 390); // clamped max height
     }
 
     #[test]
