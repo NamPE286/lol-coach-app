@@ -392,6 +392,7 @@ pub fn build_strat_prompt(
     events: &[TrackedEvent],
     minimap: Option<&VisionInsight>,
     tab: Option<&VisionInsight>,
+    tab_age_secs: Option<u64>,
     active_goals: &[StratCall],
     vietnamese_tts: bool,
 ) -> String {
@@ -421,7 +422,7 @@ RULES:\n\
    - \"Recommended -> Crit / DPS: Phantom Dancer / Infinity Edge\"\n\
    Leave `build_hint`: \"\" if no item guidance is needed on this tick.\n\
 {tts_rule}\n\
-7. Set `request_tab`:true ONLY when you specifically need objective timers/bounties/summoners from the scoreboard.\n\
+7. TAB REQUEST RULE: The app passively captures TAB whenever the player presses TAB naturally. Set `request_tab`:true ONLY when TAB is NONE/stale (>60s) OR you genuinely lack critical scoreboard info (objective timers, bounties, summoner/ult CDs) needed to make a decision. Do NOT set `request_tab`:true if TAB info is recent (<30s) and sufficient.\n\
 8. OBJECTIVE TRACKING (`importance` & `goal_updates`): Every strat call is tracked as a tactical objective with `importance` 1-5 (5=khẩn cấp/sống còn, 4=cơ hội lớn/mục tiêu lớn, 3=quan trọng, 2=trung bình, 1=nhẹ). Review `ACTIVE_GOALS` against current state/events/minimap and emit `goal_updates` whenever a pending goal has clearly been achieved (\"completed\") or missed/expired/failed (\"failed\") with a concise Vietnamese `reason`. Leave `\"goal_updates\":[]` if unchanged."
         ));
     }
@@ -530,10 +531,15 @@ RULES:\n\
     }
 
     if let Some(tb) = tab {
+        let age_str = tab_age_secs
+            .map(|s| format!(", age={s}s"))
+            .unwrap_or_default();
         parts.push(format!(
-            "TAB({}): timers={} summary={}",
-            tb.game_time, tb.objective_timers, tb.summary
+            "TAB({}{}): timers={} summary={}",
+            tb.game_time, age_str, tb.objective_timers, tb.summary
         ));
+    } else {
+        parts.push("TAB: NONE (no scoreboard captured yet)".to_string());
     }
 
     if !active_goals.is_empty() {

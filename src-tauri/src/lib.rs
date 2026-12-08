@@ -44,6 +44,9 @@ async fn update_config(
     state.tts.set_enabled(config.tts_enabled);
     state.tts.set_rate(config.tts_rate);
     state.tts.set_provider(config.tts_provider.clone());
+    if let Some(ref tt) = *state.tab_trigger.read().await {
+        tt.set_vision_enabled(config.vision_enabled);
+    }
     if !config.overlay_enabled {
         state.overlay_manual_show.store(false, Ordering::Relaxed);
         if let Some(overlay) = app.get_webview_window("overlay") {

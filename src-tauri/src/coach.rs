@@ -1,6 +1,6 @@
 use crate::capture::{capture_region, CaptureMode};
 use crate::events::EventTracker;
-use crate::input::TabTrigger;
+use crate::input::{should_prompt_for_tab, TabTrigger};
 use crate::llm::{
     analyze_vision_stateless, build_strat_prompt, generate_post_match_insight,
     parse_strat_response, MatchConversation,
@@ -279,6 +279,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         });
     });
     let tab_trigger = Arc::new(tab_trigger);
+    tab_trigger.set_vision_enabled(state.config.read().await.vision_enabled);
     *state.tab_trigger.write().await = Some(tab_trigger.clone());
 
     let (match_end_tx, mut match_end_rx) = mpsc::unbounded_channel::<MatchSnapshot>();
@@ -305,6 +306,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
 
             tick_count += 1;
             let cfg = state_api.config.read().await.clone();
+            tab_trigger_api.set_vision_enabled(cfg.vision_enabled);
 
             // Periodically detect LoL window rect & resolution (plus on first tick)
             let mut lol_win_changed = false;
@@ -325,9 +327,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             match curr {
                 Some(snap) => {
                     let entered_match = !was_in_game;
+                    tab_trigger_api.set_in_game(true);
                     if entered_match {
                         was_in_game = true;
                         tracker.reset();
+                        tab_trigger_api.reset_capture_history();
                         state_api.events.write().await.clear();
                         state_api.strats.write().await.clear();
                         state_api.timeline.write().await.clear();
@@ -467,11 +471,16 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         }
                     }
 
-                    // Periodic TAB prompt if enabled & enough time passed
+                    // Prompt TAB ONLY if no recent TAB capture or stale beyond threshold
+                    let stale_secs = cfg.tab_prompt_interval_secs.max(45);
                     if cfg.vision_enabled
                         && cfg.tab_prompt_interval_secs > 0
                         && snap.game_time_secs >= 90
-                        && last_tab_prompt.elapsed().as_secs() >= cfg.tab_prompt_interval_secs
+                        && should_prompt_for_tab(
+                            tab_trigger_api.seconds_since_last_capture(),
+                            stale_secs,
+                            last_tab_prompt.elapsed().as_secs(),
+                        )
                     {
                         last_tab_prompt = Instant::now();
                         if tab_trigger_api.request_tab(&state_api.tts) {
@@ -487,9 +496,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     tokio::time::sleep(Duration::from_millis(1000)).await;
                 }
                 None => {
+                    tab_trigger_api.set_in_game(false);
                     if was_in_game {
                         was_in_game = false;
                         tab_trigger_api.disarm();
+                        tab_trigger_api.reset_capture_history();
                         if !state_api.overlay_manual_show.load(Ordering::Relaxed) {
                             if let Some(overlay) = app_api.get_webview_window("overlay") {
                                 let _ = overlay.hide();
@@ -638,7 +649,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
     let state_tab_proc = state.clone();
     let strat_tx_tab = strat_tx.clone();
     let h_tab_proc = tokio::spawn(async move {
-        while let Some(cap_res) = tab_rx.recv().await {
+        while let Some(tab_ev) = tab_rx.recv().await {
             if !state_tab_proc.status.read().await.running {
                 break;
             }
@@ -659,8 +670,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             if let Ok(insight) = analyze_vision_stateless(
                 &cfg.vision_model,
                 "tab",
-                &cap_res.file_path,
-                Some(cap_res.preview_b64),
+                &tab_ev.capture.file_path,
+                Some(tab_ev.capture.preview_b64),
                 &game_time,
                 &ctx,
             )
@@ -679,11 +690,22 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         vn.drain(0..drain);
                     }
                 }
+                let has_opp = !insight.opportunity.is_empty()
+                    && !insight.opportunity.eq_ignore_ascii_case("none");
+                let has_danger = !insight.danger.is_empty()
+                    && !insight.danger.eq_ignore_ascii_case("none");
                 let _ = app_tab_proc.emit("lol:vision", insight);
-                let _ = strat_tx_tab.send(StratSignal {
-                    trigger: "TabScoreboard".to_string(),
-                    events: vec![],
-                });
+                // Trigger immediate strat turn if requested explicitly or critical TAB threat/opportunity found
+                if tab_ev.requested || has_opp || has_danger {
+                    let _ = strat_tx_tab.send(StratSignal {
+                        trigger: if tab_ev.requested {
+                            "TabScoreboard".to_string()
+                        } else {
+                            "TabPassiveInsight".to_string()
+                        },
+                        events: vec![],
+                    });
+                }
             }
 
             let mut st = state_tab_proc.status.write().await;
@@ -831,6 +853,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
 
             let minimap = state_strat.last_minimap.read().await.clone();
             let tab = state_strat.last_tab.read().await.clone();
+            let tab_age_secs = tab_trigger_strat.seconds_since_last_capture();
             let vi_tts = state_strat.tts.is_vietnamese();
             let active_goals: Vec<StratCall> = {
                 let log = state_strat.strats.read().await;
@@ -849,6 +872,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 &sig.events,
                 minimap.as_ref(),
                 tab.as_ref(),
+                tab_age_secs,
                 &active_goals,
                 vi_tts,
             );
@@ -878,8 +902,12 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         state_strat.tts.speak_async(parsed.tts.clone(), urgent_tts);
                     }
 
-                    if parsed.request_tab {
-                        if tab_trigger_strat.request_tab(&state_strat.tts) {
+                    if parsed.request_tab && cfg.vision_enabled {
+                        let tab_is_fresh = tab_trigger_strat
+                            .seconds_since_last_capture()
+                            .map(|age| age < 25)
+                            .unwrap_or(false);
+                        if !tab_is_fresh && tab_trigger_strat.request_tab(&state_strat.tts) {
                             let mut st = state_strat.status.write().await;
                             st.tab_status = "waiting".to_string();
                             emit_status(&app_strat, &st);

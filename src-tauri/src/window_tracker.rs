@@ -11,10 +11,10 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetClientRect, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    FindWindowW, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowLongPtrW, SetWindowPos,
+    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 fn to_wide_null(s: &str) -> Vec<u16> {
@@ -117,6 +117,21 @@ fn read_lol_window_mode(hwnd: HWND, client_w: u32, client_h: u32) -> String {
     }
 
     "unknown".to_string()
+}
+
+pub fn is_lol_foreground() -> bool {
+    unsafe {
+        let class_w = to_wide_null("RiotWindowClass");
+        let mut hwnd = FindWindowW(PCWSTR(class_w.as_ptr()), PCWSTR::null()).unwrap_or_default();
+        if hwnd.0.is_null() {
+            let title_w = to_wide_null("League of Legends (TM) Client");
+            hwnd = FindWindowW(PCWSTR::null(), PCWSTR(title_w.as_ptr())).unwrap_or_default();
+        }
+        if hwnd.0.is_null() {
+            return false;
+        }
+        GetForegroundWindow() == hwnd
+    }
 }
 
 pub fn detect_lol_window() -> LolWindowInfo {
