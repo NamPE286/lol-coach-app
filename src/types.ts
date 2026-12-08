@@ -55,10 +55,16 @@ export const TTS_VOICE_OPTIONS = [
   },
 ] as const;
 
+export interface AgyModelOption {
+  id: string;
+  label: string;
+}
+
 export interface AppConfig {
   playerName: string;
   stratModel: string;
   visionModel: string;
+  champSelectModel: string;
   insightModel: string;
   periodicStratSecs: number;
   minimapIntervalSecs: number;

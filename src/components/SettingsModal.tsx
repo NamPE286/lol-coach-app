@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Globe, Keyboard, Mic, Save, X } from "lucide-react";
-import { TTS_VOICE_OPTIONS, type AppConfig } from "../types";
+import { Cpu, Globe, Keyboard, Mic, RefreshCw, Save, X } from "lucide-react";
+import { TTS_VOICE_OPTIONS, type AgyModelOption, type AppConfig } from "../types";
 import { getUiStrings } from "../i18n";
 
 const PTT_PRESETS: Array<{ id: string; label: string }> = [
@@ -38,21 +38,26 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const AVAILABLE_MODELS = [
-  "gemini-4-hydrogen-low",
-  "gemini-4-hydrogen-medium",
-  "gemini-4-carbon-low",
-  "gemini-4-neon-low",
-];
-
-const INSIGHT_MODELS = [
-  { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh · Recommended)" },
-  { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)" },
-  { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
-  { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
-  { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)" },
+const FALLBACK_AGY_MODELS: AgyModelOption[] = [
+  { id: "gemini-4-hydrogen-low", label: "Gemini 4 Hydrogen (Low)" },
+  { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium)" },
+  { id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" },
   { id: "gemini-4-hydrogen-xhigh", label: "Gemini 4 Hydrogen (XHigh)" },
+  { id: "gemini-4-carbon-low", label: "Gemini 4 Carbon (Low)" },
+  { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)" },
+  { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)" },
+  { id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)" },
+  { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
+  { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+  { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
+  { id: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)" },
+  { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" },
+  { id: "gemini-pro-orchestrator-argon", label: "Orchestrator (Argon)" },
+  { id: "claude-sonnet-5-5-low", label: "Claude Sonnet 5.5 (Low)" },
+  { id: "claude-sonnet-5-5-medium", label: "Claude Sonnet 5.5 (Medium)" },
   { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
+  { id: "claude-opus-5-5-low", label: "Claude Opus 5.5 (Low)" },
+  { id: "claude-opus-5-5-medium", label: "Claude Opus 5.5 (Medium)" },
   { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
 ];
 
@@ -62,9 +67,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSave,
   onClose,
 }) => {
-  const [form, setForm] = useState<AppConfig>(config);
+  const [form, setForm] = useState<AppConfig>({
+    ...config,
+    champSelectModel: config.champSelectModel || "gemini-4-hydrogen-low",
+  });
   const [capturingPtt, setCapturingPtt] = useState(false);
+  const [agyModels, setAgyModels] = useState<AgyModelOption[]>(FALLBACK_AGY_MODELS);
+  const [loadingModels, setLoadingModels] = useState(false);
   const t = getUiStrings(form.uiLanguage);
+
+  const loadModels = async (forceRefresh = false) => {
+    setLoadingModels(true);
+    try {
+      const list = await invoke<AgyModelOption[]>("list_agy_models", {
+        forceRefresh,
+      });
+      if (Array.isArray(list) && list.length > 0) {
+        setAgyModels(list);
+      }
+    } catch {
+      // Keep fallback models
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  useEffect(() => {
+    loadModels(false);
+  }, []);
+
+  const optionsWithCurrent = (currentId: string): AgyModelOption[] => {
+    if (!currentId || agyModels.some((m) => m.id === currentId)) {
+      return agyModels;
+    }
+    return [{ id: currentId, label: currentId }, ...agyModels];
+  };
 
   const handleCapturePtt = async () => {
     if (capturingPtt) return;
@@ -258,62 +295,117 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-                Strat Model (1 Conv / Match)
-              </label>
-              <select
-                value={form.stratModel}
-                onChange={(e) =>
-                  setForm({ ...form, stratModel: e.target.value })
-                }
-                className="hex-select w-full px-3 py-2"
-              >
-                {AVAILABLE_MODELS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
+          {/* Antigravity AI Models per LLM Task */}
+          <div className="rounded-[2px] bg-[#061020] border border-[#C89B3C]/45 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C89B3C] flex items-center gap-1.5">
+                <Cpu className="w-3.5 h-3.5 text-[#0AC8B9]" /> {t.sectionModels}
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono text-[#CDFAFA] bg-[#071C28] border border-[#0AC8B9]/40 px-2 py-0.5 rounded-[2px]">
+                  {agyModels.length} {t.modelsLoadedCount}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => loadModels(true)}
+                  disabled={loadingModels}
+                  className="hex-btn flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold uppercase"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 text-[#C89B3C] ${
+                      loadingModels ? "animate-spin" : ""
+                    }`}
+                  />
+                  {t.refreshModelsBtn}
+                </button>
+              </div>
             </div>
-            <div>
-              <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-                Vision Model (Fast Stateless)
-              </label>
-              <select
-                value={form.visionModel}
-                onChange={(e) =>
-                  setForm({ ...form, visionModel: e.target.value })
-                }
-                className="hex-select w-full px-3 py-2"
-              >
-                {AVAILABLE_MODELS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
 
-          <div>
-            <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-              Post-Match AI Insight Model
-            </label>
-            <select
-              value={form.insightModel || "gemini-4-neon-xhigh"}
-              onChange={(e) =>
-                setForm({ ...form, insightModel: e.target.value })
-              }
-              className="hex-select w-full px-3 py-2"
-            >
-              {INSIGHT_MODELS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
+                  {t.stratModelLabel}
+                </label>
+                <select
+                  value={form.stratModel}
+                  title={form.stratModel}
+                  onChange={(e) =>
+                    setForm({ ...form, stratModel: e.target.value })
+                  }
+                  className="hex-select w-full px-3 py-2"
+                >
+                  {optionsWithCurrent(form.stratModel).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
+                  {t.visionModelLabel}
+                </label>
+                <select
+                  value={form.visionModel}
+                  title={form.visionModel}
+                  onChange={(e) =>
+                    setForm({ ...form, visionModel: e.target.value })
+                  }
+                  className="hex-select w-full px-3 py-2"
+                >
+                  {optionsWithCurrent(form.visionModel).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
+                  {t.champSelectModelLabel}
+                </label>
+                <select
+                  value={form.champSelectModel || "gemini-4-hydrogen-low"}
+                  title={form.champSelectModel}
+                  onChange={(e) =>
+                    setForm({ ...form, champSelectModel: e.target.value })
+                  }
+                  className="hex-select w-full px-3 py-2"
+                >
+                  {optionsWithCurrent(
+                    form.champSelectModel || "gemini-4-hydrogen-low"
+                  ).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
+                  {t.insightModelLabel}
+                </label>
+                <select
+                  value={form.insightModel || "gemini-4-neon-xhigh"}
+                  title={form.insightModel}
+                  onChange={(e) =>
+                    setForm({ ...form, insightModel: e.target.value })
+                  }
+                  className="hex-select w-full px-3 py-2"
+                >
+                  {optionsWithCurrent(
+                    form.insightModel || "gemini-4-neon-xhigh"
+                  ).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-3">

@@ -11,7 +11,7 @@ use crate::llm::{
 };
 use crate::lol_api::{build_lol_http_client, fetch_live_game, normalize_snapshot};
 use crate::models::{
-    AppConfig, BuildPathItem, ChampSelectAdvice, ChampSelectSnapshot, EngineStatus,
+    AgyModelOption, AppConfig, BuildPathItem, ChampSelectAdvice, ChampSelectSnapshot, EngineStatus,
     LolWindowInfo, MatchSnapshot, MatchSummary, StratCall, TimelineCheckpoint, TrackedEvent,
     UiBootstrapState, VisionInsight,
 };
@@ -64,6 +64,7 @@ pub struct SharedCoachState {
     pub overlay_peek_until_ms: Arc<AtomicU64>,
     pub loading_prep_done: Arc<AtomicBool>,
     pub prepped_fountain_tts: RwLock<Option<String>>,
+    pub cached_agy_models: RwLock<Vec<AgyModelOption>>,
     pub tab_trigger: RwLock<Option<Arc<TabTrigger>>>,
     pub strat_tx: RwLock<Option<mpsc::UnboundedSender<StratSignal>>>,
     pub worker_handles: RwLock<Vec<JoinHandle<()>>>,
@@ -101,6 +102,7 @@ impl SharedCoachState {
             overlay_peek_until_ms: Arc::new(AtomicU64::new(0)),
             loading_prep_done: Arc::new(AtomicBool::new(false)),
             prepped_fountain_tts: RwLock::new(None),
+            cached_agy_models: RwLock::new(Vec::new()),
             tab_trigger: RwLock::new(None),
             strat_tx: RwLock::new(None),
             worker_handles: RwLock::new(Vec::new()),
@@ -840,7 +842,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                                     cfg_cs.game_language.clone()
                                                 };
                                                 if let Ok(adv) = analyze_champ_select_stateless(
-                                                    &cfg_cs.strat_model,
+                                                    &cfg_cs.champ_select_model,
                                                     &cs,
                                                     &cfg_cs.ui_language,
                                                     &effective_game_lang,

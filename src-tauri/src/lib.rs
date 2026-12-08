@@ -343,6 +343,33 @@ async fn update_goal_status(
 }
 
 #[tauri::command]
+async fn list_agy_models(
+    force_refresh: Option<bool>,
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<Vec<models::AgyModelOption>, String> {
+    if !force_refresh.unwrap_or(false) {
+        let cached = state.cached_agy_models.read().await;
+        if !cached.is_empty() {
+            return Ok(cached.clone());
+        }
+    }
+    match llm::fetch_agy_models().await {
+        Ok(list) => {
+            *state.cached_agy_models.write().await = list.clone();
+            Ok(list)
+        }
+        Err(_) => {
+            let cached = state.cached_agy_models.read().await;
+            if !cached.is_empty() {
+                Ok(cached.clone())
+            } else {
+                Ok(llm::default_agy_models())
+            }
+        }
+    }
+}
+
+#[tauri::command]
 async fn regenerate_match_insight(
     app: AppHandle,
     state: State<'_, Arc<SharedCoachState>>,
@@ -368,9 +395,15 @@ pub fn run() {
             if let Some(overlay) = app.get_webview_window("overlay") {
                 window_tracker::apply_overlay_win32_style(&overlay, true, false);
             }
-            // Auto-start coaching monitor so matches start automatically without clicking Play/Start
+            // Auto-start coaching monitor & pre-fetch Antigravity models
             let app_handle = app.handle().clone();
             let st_clone = Arc::clone(&shared_startup);
+            let st_models = Arc::clone(&shared_startup);
+            tauri::async_runtime::spawn(async move {
+                if let Ok(models) = llm::fetch_agy_models().await {
+                    *st_models.cached_agy_models.write().await = models;
+                }
+            });
             tauri::async_runtime::spawn(async move {
                 let _ = start_coaching(app_handle, st_clone).await;
             });
@@ -402,6 +435,7 @@ pub fn run() {
             test_minimap_capture,
             update_goal_status,
             regenerate_match_insight,
+            list_agy_models,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

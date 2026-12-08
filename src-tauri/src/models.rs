@@ -6,6 +6,8 @@ pub struct AppConfig {
     pub player_name: String,
     pub strat_model: String,
     pub vision_model: String,
+    #[serde(default = "default_champ_select_model")]
+    pub champ_select_model: String,
     #[serde(default = "default_insight_model")]
     pub insight_model: String,
     pub periodic_strat_secs: u64,
@@ -67,6 +69,10 @@ fn default_detected_game_lang() -> String {
     "en".to_string()
 }
 
+fn default_champ_select_model() -> String {
+    "gemini-4-hydrogen-low".to_string()
+}
+
 fn default_insight_model() -> String {
     "gemini-4-neon-xhigh".to_string()
 }
@@ -77,6 +83,7 @@ impl Default for AppConfig {
             player_name: "NamPE15".to_string(),
             strat_model: "gemini-4-hydrogen-low".to_string(),
             vision_model: "gemini-4-hydrogen-low".to_string(),
+            champ_select_model: default_champ_select_model(),
             insight_model: default_insight_model(),
             periodic_strat_secs: 15,
             minimap_interval_secs: 8,
@@ -484,6 +491,13 @@ impl Default for EngineStatus {
             last_error: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyModelOption {
+    pub id: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

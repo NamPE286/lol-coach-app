@@ -136,6 +136,21 @@ export function getUiStrings(lang: string | undefined) {
     ttsLangLabel: en ? "TTS Spoken Language" : "Ngôn ngữ giọng đọc (TTS)",
     ttsVoiceLabel: en ? "TTS Voice / Engine" : "Giọng đọc (Voice / Engine)",
     ttsSpeedLabel: en ? "TTS Speed" : "Tốc độ đọc",
+    sectionModels: en ? "AI Models (Antigravity)" : "Mô hình AI (Antigravity)",
+    refreshModelsBtn: en ? "Refresh" : "Tải lại",
+    modelsLoadedCount: en ? "models" : "model",
+    stratModelLabel: en
+      ? "Live Strat, Loading Prep & Voice"
+      : "Chiến thuật trận, Loading Prep & Voice",
+    visionModelLabel: en
+      ? "Vision (Minimap 1/4 & TAB)"
+      : "Thị giác (Minimap 1/4 & TAB)",
+    champSelectModelLabel: en
+      ? "Ban / Pick Draft Coach"
+      : "Coach Cấm / Chọn (Ban/Pick)",
+    insightModelLabel: en
+      ? "Post-Match Deep AI Insight"
+      : "Phân tích chuyên sâu sau trận",
     enableTts: en ? "Enable TTS (No Beeps)" : "Bật TTS (Không Bíp)",
     enableVision: en ? "Minimap 1/4 + TAB Vision" : "Minimap 1/4 + TAB Vision",
     enableOverlay: en ? "In-Game Overlay" : "Overlay trong game",

@@ -1,6 +1,7 @@
 use crate::models::{
-    BuildPathItem, ChampSelectAdvice, ChampSelectSnapshot, ChampSuggestion, MatchSnapshot,
-    MatchSummary, MinimapChampionSpot, PostMatchInsight, StratCall, TrackedEvent, VisionInsight,
+    AgyModelOption, BuildPathItem, ChampSelectAdvice, ChampSelectSnapshot, ChampSuggestion,
+    MatchSnapshot, MatchSummary, MinimapChampionSpot, PostMatchInsight, StratCall, TrackedEvent,
+    VisionInsight,
 };
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,103 @@ use uuid::Uuid;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+pub fn effort_for_model(model: &str) -> &'static str {
+    let lower = model.trim().to_lowercase();
+    if lower.ends_with("-xhigh") {
+        "xhigh"
+    } else if lower.ends_with("-high") {
+        "high"
+    } else if lower.ends_with("-medium") {
+        "medium"
+    } else {
+        "low"
+    }
+}
+
+pub fn default_agy_models() -> Vec<AgyModelOption> {
+    [
+        ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"),
+        ("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"),
+        ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+        ("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"),
+        ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)"),
+        ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+        ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
+        ("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+        ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+        ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+        ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+        ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+        ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+        ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)"),
+        ("claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"),
+        ("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"),
+        ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
+        ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+        ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
+        ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+    ]
+    .into_iter()
+    .map(|(id, label)| AgyModelOption {
+        id: id.to_string(),
+        label: label.to_string(),
+    })
+    .collect()
+}
+
+pub fn parse_agy_models_output(raw: &str) -> Vec<AgyModelOption> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((id_part, label_part)) = trimmed.split_once('\t') {
+            let id = id_part.trim().to_string();
+            let label = label_part.trim().to_string();
+            if id.is_empty() || id.contains(' ') {
+                continue;
+            }
+            if seen.insert(id.clone()) {
+                out.push(AgyModelOption {
+                    label: if label.is_empty() { id.clone() } else { label },
+                    id,
+                });
+            }
+        }
+    }
+    out
+}
+
+pub async fn fetch_agy_models() -> Result<Vec<AgyModelOption>, String> {
+    let mut cmd = Command::new("agy");
+    cmd.arg("models")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = tokio::time::timeout(Duration::from_secs(12), cmd.output())
+        .await
+        .map_err(|_| "agy models timed out (12s)".to_string())?
+        .map_err(|e| format!("Failed to run agy models: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("agy models exited {}: {}", output.status, stderr));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed = parse_agy_models_output(&stdout);
+    if parsed.is_empty() {
+        return Err("No models returned from agy models".to_string());
+    }
+    Ok(parsed)
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GoalStatusUpdate {
@@ -143,7 +241,7 @@ impl MatchConversation {
             .arg("--model")
             .arg(model)
             .arg("--effort")
-            .arg("low")
+            .arg(effort_for_model(model))
             .arg("--disable-slash-commands")
             .arg("--dangerously-skip-permissions")
             .arg("--add-dir")
@@ -330,7 +428,7 @@ Extract scoreboard facts NOT in the API (objective spawn timers, enemy bounties,
         .arg("--model")
         .arg(model)
         .arg("--effort")
-        .arg("low")
+        .arg(effort_for_model(model))
         .arg("--output-format")
         .arg("json")
         .arg("--disable-slash-commands")
@@ -738,7 +836,7 @@ Respond with ONE JSON object now."
         .arg("--model")
         .arg(model)
         .arg("--effort")
-        .arg("low")
+        .arg(effort_for_model(model))
         .arg("--output-format")
         .arg("json")
         .arg("--disable-slash-commands")
@@ -1179,16 +1277,8 @@ pub async fn generate_post_match_insight(
 ) -> Result<(Option<PostMatchInsight>, String, u64), String> {
     let started = Instant::now();
     let prompt = build_post_match_dossier_prompt(summary, vision_notes, ui_lang, game_lang);
-    let effort = if model.contains("xhigh") {
-        "xhigh"
-    } else if model.contains("high") {
-        "high"
-    } else if model.contains("low") {
-        "low"
-    } else {
-        "medium"
-    };
-    let timeout_secs = if effort == "xhigh" { 150 } else { 90 };
+    let effort = effort_for_model(model);
+    let timeout_secs = if effort == "xhigh" || effort == "high" { 150 } else { 90 };
 
     let mut cmd = Command::new("agy");
     cmd.arg("-p")
@@ -1375,7 +1465,7 @@ pub async fn analyze_champ_select_stateless(
         .arg("--model")
         .arg(model)
         .arg("--effort")
-        .arg("low")
+        .arg(effort_for_model(model))
         .arg("--output-format")
         .arg("json")
         .arg("--disable-slash-commands")
@@ -1560,5 +1650,22 @@ mod tests {
         assert_eq!(adv.suggested_bans, vec!["Vayne"]);
         assert!(adv.swap_strategy.contains("#5"));
         assert!(adv.tts.contains("Garen"));
+    }
+
+    #[test]
+    fn test_parse_agy_models_and_effort_mapping() {
+        let sample = "Fetching available models...\ngemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\ngemini-4-neon-xhigh\tDuplicate\nclaude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
+        let list = parse_agy_models_output(sample);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].id, "gemini-4-neon-xhigh");
+        assert_eq!(list[0].label, "Gemini 4 Neon (XHigh)");
+        assert_eq!(list[2].id, "claude-sonnet-5-5-high");
+
+        assert_eq!(effort_for_model("gemini-4-neon-xhigh"), "xhigh");
+        assert_eq!(effort_for_model("claude-opus-5-5-high"), "high");
+        assert_eq!(effort_for_model("gemini-4-carbon-medium"), "medium");
+        assert_eq!(effort_for_model("gemini-4-hydrogen-low"), "low");
+        assert_eq!(effort_for_model("gemini-pro-orchestrator"), "low");
+        assert!(default_agy_models().len() >= 15);
     }
 }
