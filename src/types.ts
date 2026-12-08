@@ -1,3 +1,31 @@
+export const TTS_VOICE_OPTIONS = [
+  {
+    id: "edge_vi_male",
+    shortLabel: "Nam Minh (Bắc · Nam)",
+    label: "Edge Neural VI — Nam Minh (Giọng Bắc · Nam, ~230ms)",
+  },
+  {
+    id: "edge_vi_female",
+    shortLabel: "Hoài My (Nam · Nữ)",
+    label: "Edge Neural VI — Hoài My (Giọng Nam · Nữ, ~230ms)",
+  },
+  {
+    id: "edge_multi_emma",
+    shortLabel: "Emma (Đa ngôn ngữ · Nữ)",
+    label: "Edge Multilingual — Emma (Việt + Anh chuẩn · Nữ)",
+  },
+  {
+    id: "edge_multi_andrew",
+    shortLabel: "Andrew (Đa ngôn ngữ · Nam)",
+    label: "Edge Multilingual — Andrew (Việt + Anh chuẩn · Nam)",
+  },
+  {
+    id: "sapi_en",
+    shortLabel: "SAPI5 (Offline · EN)",
+    label: "Windows SAPI5 Offline (Tiếng Anh, <50ms)",
+  },
+] as const;
+
 export interface AppConfig {
   playerName: string;
   stratModel: string;
@@ -10,7 +38,7 @@ export interface AppConfig {
   visionEnabled: boolean;
   overlayEnabled: boolean;
   ttsRate: number;
-  ttsProvider: "edge_vi_female" | "edge_vi_male" | "sapi_en" | string;
+  ttsProvider: string;
 }
 
 export interface ItemSnapshot {

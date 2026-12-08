@@ -32,7 +32,7 @@ const DEFAULT_CONFIG: AppConfig = {
   visionEnabled: true,
   overlayEnabled: true,
   ttsRate: 2,
-  ttsProvider: "edge_vi_female",
+  ttsProvider: "edge_vi_male",
 };
 
 type AppTab = "strat" | "players" | "summary";
@@ -149,6 +149,17 @@ export function App() {
     await invoke("trigger_strat_now");
   };
 
+  const handleChangeTtsProvider = async (provider: string) => {
+    const nextCfg = { ...config, ttsProvider: provider };
+    const saved = await invoke<AppConfig>("update_config", { config: nextCfg });
+    setConfig(saved);
+    const preview =
+      provider !== "sapi_en"
+        ? "Đã đổi giọng đọc coach thành công"
+        : "Coach voice updated";
+    await invoke("test_tts", { text: preview });
+  };
+
   const handleTestTts = async () => {
     const sample =
       config.ttsProvider !== "sapi_en"
@@ -216,12 +227,14 @@ export function App() {
         gameMode={snapshot?.gameMode}
         overlayVisible={overlayVisible}
         overlayLocked={overlayLocked}
+        ttsProvider={config.ttsProvider}
         onStart={handleStart}
         onStop={handleStop}
         onRequestTab={handleRequestTab}
         onTriggerStrat={handleTriggerStrat}
         onToggleOverlayVisible={handleToggleOverlayVisible}
         onToggleOverlayLocked={handleToggleOverlayLocked}
+        onChangeTtsProvider={handleChangeTtsProvider}
         onTestTts={handleTestTts}
         onOpenSettings={() => setShowSettings(true)}
       />

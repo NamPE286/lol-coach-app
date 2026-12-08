@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { X, Save } from "lucide-react";
-import type { AppConfig } from "../types";
+import { TTS_VOICE_OPTIONS, type AppConfig } from "../types";
 
 interface SettingsModalProps {
   config: AppConfig;
@@ -23,21 +23,6 @@ const INSIGHT_MODELS = [
   { id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" },
   { id: "claude-sonnet-5-5-medium", label: "Claude Sonnet 5.5 (Medium)" },
   { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
-];
-
-const TTS_PROVIDERS = [
-  {
-    id: "edge_vi_female",
-    label: "Edge Neural VI — Hoài My (Nữ, tự nhiên, ~250ms)",
-  },
-  {
-    id: "edge_vi_male",
-    label: "Edge Neural VI — Nam Minh (Nam, rõ ràng, ~250ms)",
-  },
-  {
-    id: "sapi_en",
-    label: "Windows SAPI5 Offline (Tiếng Anh, <50ms)",
-  },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -137,13 +122,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 TTS Voice / Engine
               </label>
               <select
-                value={form.ttsProvider || "edge_vi_female"}
+                value={form.ttsProvider || "edge_vi_male"}
                 onChange={(e) =>
                   setForm({ ...form, ttsProvider: e.target.value })
                 }
                 className="w-full px-3 py-2 rounded-lg bg-[#0a0e17] border border-[#25314d] text-slate-100"
               >
-                {TTS_PROVIDERS.map((p) => (
+                {TTS_VOICE_OPTIONS.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label}
                   </option>

@@ -38,8 +38,14 @@ pub struct TtsEngine {
 
 pub fn voice_name_for_provider(provider: &str) -> Option<&'static str> {
     match provider {
-        "edge_vi_female" => Some("Microsoft Server Speech Text to Speech Voice (vi-VN, HoaiMyNeural)"),
         "edge_vi_male" => Some("Microsoft Server Speech Text to Speech Voice (vi-VN, NamMinhNeural)"),
+        "edge_vi_female" => Some("Microsoft Server Speech Text to Speech Voice (vi-VN, HoaiMyNeural)"),
+        "edge_multi_emma" => {
+            Some("Microsoft Server Speech Text to Speech Voice (en-US, EmmaMultilingualNeural)")
+        }
+        "edge_multi_andrew" => {
+            Some("Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)")
+        }
         _ => None,
     }
 }
@@ -391,6 +397,8 @@ mod tests {
         assert_eq!(sanitize_for_ssml("  Đẩy <top> & lấy \"giáp\"\n"), "Đẩy top lấy giáp");
         assert!(provider_is_vietnamese("edge_vi_female"));
         assert!(provider_is_vietnamese("edge_vi_male"));
+        assert!(provider_is_vietnamese("edge_multi_emma"));
+        assert!(provider_is_vietnamese("edge_multi_andrew"));
         assert!(!provider_is_vietnamese("sapi_en"));
         assert!(voice_name_for_provider("edge_vi_female")
             .unwrap()
@@ -398,6 +406,12 @@ mod tests {
         assert!(voice_name_for_provider("edge_vi_male")
             .unwrap()
             .contains("NamMinhNeural"));
+        assert!(voice_name_for_provider("edge_multi_emma")
+            .unwrap()
+            .contains("EmmaMultilingualNeural"));
+        assert!(voice_name_for_provider("edge_multi_andrew")
+            .unwrap()
+            .contains("AndrewMultilingualNeural"));
         assert!(voice_name_for_provider("sapi_en").is_none());
     }
 

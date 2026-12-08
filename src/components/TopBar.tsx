@@ -12,7 +12,7 @@ import {
   Lock,
   Unlock,
 } from "lucide-react";
-import type { EngineStatus } from "../types";
+import { TTS_VOICE_OPTIONS, type EngineStatus } from "../types";
 
 interface TopBarProps {
   status: EngineStatus;
@@ -20,12 +20,14 @@ interface TopBarProps {
   gameMode?: string;
   overlayVisible: boolean;
   overlayLocked: boolean;
+  ttsProvider: string;
   onStart: () => void;
   onStop: () => void;
   onRequestTab: () => void;
   onTriggerStrat: () => void;
   onToggleOverlayVisible: () => void;
   onToggleOverlayLocked: () => void;
+  onChangeTtsProvider: (provider: string) => void;
   onTestTts: () => void;
   onOpenSettings: () => void;
 }
@@ -36,12 +38,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   gameMode,
   overlayVisible,
   overlayLocked,
+  ttsProvider,
   onStart,
   onStop,
   onRequestTab,
   onTriggerStrat,
   onToggleOverlayVisible,
   onToggleOverlayLocked,
+  onChangeTtsProvider,
   onTestTts,
   onOpenSettings,
 }) => {
@@ -185,9 +189,22 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </button>
 
+        <select
+          value={ttsProvider || "edge_vi_male"}
+          onChange={(e) => onChangeTtsProvider(e.target.value)}
+          title="Đổi giọng đọc TTS"
+          className="px-2 py-1.5 rounded-lg bg-[#161f33] hover:bg-[#1e2a45] border border-[#25314d] text-xs font-medium text-slate-200 focus:outline-none focus:border-[#c8aa6e] cursor-pointer"
+        >
+          {TTS_VOICE_OPTIONS.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.shortLabel}
+            </option>
+          ))}
+        </select>
+
         <button
           onClick={onTestTts}
-          title="Test Windows SAPI TTS"
+          title="Nghe thử giọng TTS hiện tại"
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#161f33] hover:bg-[#1e2a45] border border-[#25314d] text-xs font-medium text-slate-200 transition"
         >
           <Volume2 className="w-3.5 h-3.5 text-emerald-300" /> TTS

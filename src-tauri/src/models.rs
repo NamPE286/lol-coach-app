@@ -20,7 +20,7 @@ pub struct AppConfig {
 }
 
 fn default_tts_provider() -> String {
-    "edge_vi_female".to_string()
+    "edge_vi_male".to_string()
 }
 
 fn default_insight_model() -> String {
