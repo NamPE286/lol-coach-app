@@ -73,6 +73,49 @@ export interface AppConfig {
   ttsLanguage: "vi" | "en" | string;
   voiceEnabled: boolean;
   voicePttKey: string;
+  overlayPeekOnNewQuest: boolean;
+}
+
+export interface ChampSelectSlot {
+  cellId: number;
+  position: string;
+  champion: string;
+  hover: string;
+  isMe: boolean;
+  pickOrder: number;
+  isPicking: boolean;
+}
+
+export interface ChampSelectSnapshot {
+  phaseTimer: string;
+  timeLeftSecs: number;
+  localCellId: number;
+  myPosition: string;
+  myChampion: string;
+  myHover: string;
+  myTurn: "ban" | "pick" | "none" | string;
+  allies: ChampSelectSlot[];
+  enemies: ChampSelectSlot[];
+  allyBans: string[];
+  enemyBans: string[];
+  stateFingerprint: string;
+}
+
+export interface ChampSuggestion {
+  champion: string;
+  role: string;
+  reason: string;
+}
+
+export interface ChampSelectAdvice {
+  timestamp: string;
+  headline: string;
+  suggestedPicks: ChampSuggestion[];
+  suggestedBans: string[];
+  swapStrategy: string;
+  compAnalysis: string;
+  tts: string;
+  latencyMs: number;
 }
 
 export interface BuildPathItem {
@@ -271,5 +314,7 @@ export interface UiBootstrapState {
   lastTab: VisionInsight | null;
   latestBuildHint?: string | null;
   buildPath: BuildPathItem[];
+  champSelect?: ChampSelectSnapshot | null;
+  champSelectAdvice?: ChampSelectAdvice | null;
   summary: MatchSummary | null;
 }

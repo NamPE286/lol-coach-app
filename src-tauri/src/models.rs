@@ -27,6 +27,8 @@ pub struct AppConfig {
     pub voice_enabled: bool,
     #[serde(default = "default_voice_ptt_key")]
     pub voice_ptt_key: String,
+    #[serde(default = "default_overlay_peek_on_new_quest")]
+    pub overlay_peek_on_new_quest: bool,
 }
 
 fn default_tts_provider() -> String {
@@ -51,6 +53,10 @@ fn default_voice_enabled() -> bool {
 
 fn default_voice_ptt_key() -> String {
     "mouse3".to_string()
+}
+
+fn default_overlay_peek_on_new_quest() -> bool {
+    true
 }
 
 fn default_voice_status() -> String {
@@ -85,6 +91,7 @@ impl Default for AppConfig {
             tts_language: default_tts_language(),
             voice_enabled: default_voice_enabled(),
             voice_ptt_key: default_voice_ptt_key(),
+            overlay_peek_on_new_quest: default_overlay_peek_on_new_quest(),
         }
     }
 }
@@ -487,6 +494,65 @@ pub struct BuildPathItem {
     pub tag: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChampSelectSlot {
+    pub cell_id: i64,
+    pub position: String,
+    pub champion: String,
+    pub hover: String,
+    pub is_me: bool,
+    pub pick_order: u32,
+    pub is_picking: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChampSelectSnapshot {
+    pub phase_timer: String,
+    pub time_left_secs: u32,
+    pub local_cell_id: i64,
+    pub my_position: String,
+    pub my_champion: String,
+    pub my_hover: String,
+    pub my_turn: String, // "ban" | "pick" | "none"
+    pub allies: Vec<ChampSelectSlot>,
+    pub enemies: Vec<ChampSelectSlot>,
+    pub ally_bans: Vec<String>,
+    pub enemy_bans: Vec<String>,
+    pub state_fingerprint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChampSuggestion {
+    #[serde(default)]
+    pub champion: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChampSelectAdvice {
+    pub timestamp: String,
+    #[serde(default)]
+    pub headline: String,
+    #[serde(default)]
+    pub suggested_picks: Vec<ChampSuggestion>,
+    #[serde(default)]
+    pub suggested_bans: Vec<String>,
+    #[serde(default)]
+    pub swap_strategy: String,
+    #[serde(default)]
+    pub comp_analysis: String,
+    #[serde(default)]
+    pub tts: String,
+    pub latency_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiBootstrapState {
@@ -500,5 +566,9 @@ pub struct UiBootstrapState {
     pub latest_build_hint: Option<String>,
     #[serde(default)]
     pub build_path: Vec<BuildPathItem>,
+    #[serde(default)]
+    pub champ_select: Option<ChampSelectSnapshot>,
+    #[serde(default)]
+    pub champ_select_advice: Option<ChampSelectAdvice>,
     pub summary: Option<MatchSummary>,
 }

@@ -2,6 +2,7 @@ mod capture;
 mod coach;
 mod events;
 mod input;
+mod lcu;
 mod llm;
 mod lol_api;
 mod models;
@@ -50,6 +51,9 @@ async fn update_config(
         tt.set_vision_enabled(config.vision_enabled);
         tt.set_voice_config(config.voice_enabled, &config.voice_ptt_key);
     }
+    if !config.overlay_peek_on_new_quest {
+        state.overlay_peek_until_ms.store(0, Ordering::Relaxed);
+    }
     if !config.overlay_enabled {
         state.overlay_manual_show.store(false, Ordering::Relaxed);
         state.overlay_peek_until_ms.store(0, Ordering::Relaxed);
@@ -83,8 +87,8 @@ async fn update_config(
                 .map(|tt| tt.is_tab_held())
                 .unwrap_or(false);
             let lol_minimized = lol_win.found && lol_win.is_minimized;
-            let peek_active =
-                input::now_epoch_ms() < state.overlay_peek_until_ms.load(Ordering::Relaxed);
+            let peek_active = config.overlay_peek_on_new_quest
+                && input::now_epoch_ms() < state.overlay_peek_until_ms.load(Ordering::Relaxed);
             let should_show = coach::compute_overlay_should_show(
                 config.overlay_enabled,
                 locked,
@@ -183,8 +187,8 @@ async fn set_overlay_locked(
             .as_ref()
             .map(|tt| tt.is_tab_held())
             .unwrap_or(false);
-        let peek_active =
-            input::now_epoch_ms() < state.overlay_peek_until_ms.load(Ordering::Relaxed);
+        let peek_active = state.config.read().await.overlay_peek_on_new_quest
+            && input::now_epoch_ms() < state.overlay_peek_until_ms.load(Ordering::Relaxed);
         coach::compute_overlay_should_show(
             overlay_enabled,
             true,

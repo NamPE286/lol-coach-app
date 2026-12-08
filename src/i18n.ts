@@ -8,6 +8,8 @@ export function getUiStrings(lang: string | undefined) {
     en,
     // TopBar & Navigation
     phaseInGame: en ? "IN GAME" : "TRONG TRẬN",
+    phaseChampSelect: en ? "BAN / PICK" : "CẤM / CHỌN",
+    phaseLoading: en ? "LOADING · PREP" : "TẢI TRẬN · CHUẨN BỊ",
     phaseWaiting: en ? "AUTO WATCHING" : "TỰ ĐỘNG CHỜ TRẬN",
     phaseEnded: en ? "MATCH ENDED" : "TRẬN ĐÃ KẾT THÚC",
     phaseIdle: en ? "PAUSED" : "ĐÃ TẠM DỪNG",
@@ -137,6 +139,25 @@ export function getUiStrings(lang: string | undefined) {
     enableTts: en ? "Enable TTS (No Beeps)" : "Bật TTS (Không Bíp)",
     enableVision: en ? "Minimap 1/4 + TAB Vision" : "Minimap 1/4 + TAB Vision",
     enableOverlay: en ? "In-Game Overlay" : "Overlay trong game",
+    enableOverlayPeek: en
+      ? "Auto-peek overlay on new quest (off = TAB only)"
+      : "Tự hiện overlay vài giây khi có quest mới (tắt = chỉ xem khi giữ TAB)",
+    // Champ Select Coach
+    champSelectTitle: en ? "LIVE BAN / PICK COACH" : "COACH CẤM / CHỌN TRỰC TIẾP",
+    yourTurnBan: en ? "YOUR TURN: BAN" : "LƯỢT BẠN: CẤM TƯỚNG",
+    yourTurnPick: en ? "YOUR TURN: PICK" : "LƯỢT BẠN: CHỌN TƯỚNG",
+    suggestedPicksTitle: en ? "Recommended Picks" : "Gợi ý chọn tướng",
+    suggestedBansTitle: en ? "Priority Bans" : "Nên cấm (Ban)",
+    swapStrategyTitle: en
+      ? "Pick Order / Lane Swap Strategy"
+      : "Chiến thuật Đổi lượt / Đổi lane",
+    compAnalysisTitle: en ? "Team Comp & Win Condition" : "Phân tích đội hình & Điều kiện thắng",
+    allyDraft: en ? "Allies" : "Đội hình bạn",
+    enemyDraft: en ? "Enemies" : "Đội hình địch",
+    bansLabel: en ? "Bans" : "Lượt cấm",
+    analyzingDraft: en
+      ? "Analyzing draft picks, bans & swap options..."
+      : "Đang phân tích đội hình cấm chọn & gợi ý đổi lane/tướng...",
     cancel: en ? "Cancel" : "Hủy",
     save: en ? "Save Settings" : "Lưu cài đặt",
   };

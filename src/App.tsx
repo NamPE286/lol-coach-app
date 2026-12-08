@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { AlertTriangle, Loader2, Swords, Trophy, Users } from "lucide-react";
 import { TopBar } from "./components/TopBar";
 import { HeroStatusCard } from "./components/HeroStatusCard";
+import { ChampSelectPanel } from "./components/ChampSelectPanel";
 import { StratFeed } from "./components/StratFeed";
 import { TeamPanel } from "./components/TeamPanel";
 import { EventTimeline } from "./components/EventTimeline";
@@ -13,6 +14,8 @@ import { getUiStrings } from "./i18n";
 import type {
   AppConfig,
   BuildPathItem,
+  ChampSelectAdvice,
+  ChampSelectSnapshot,
   EngineStatus,
   MatchSnapshot,
   MatchSummary,
@@ -40,6 +43,7 @@ const DEFAULT_CONFIG: AppConfig = {
   ttsLanguage: "vi",
   voiceEnabled: true,
   voicePttKey: "mouse3",
+  overlayPeekOnNewQuest: true,
 };
 
 type AppTab = "strat" | "players" | "summary";
@@ -65,6 +69,8 @@ export function App() {
   const [lastTab, setLastTab] = useState<VisionInsight | null>(null);
   const [latestBuildHint, setLatestBuildHint] = useState<string | null>(null);
   const [buildPath, setBuildPath] = useState<BuildPathItem[]>([]);
+  const [champSelect, setChampSelect] = useState<ChampSelectSnapshot | null>(null);
+  const [champSelectAdvice, setChampSelectAdvice] = useState<ChampSelectAdvice | null>(null);
   const [summary, setSummary] = useState<MatchSummary | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>("strat");
   const [showSettings, setShowSettings] = useState(false);
@@ -83,15 +89,20 @@ export function App() {
         setLastTab(boot.lastTab);
         setLatestBuildHint(boot.latestBuildHint ?? null);
         setBuildPath(boot.buildPath || []);
+        setChampSelect(boot.champSelect ?? null);
+        setChampSelectAdvice(boot.champSelectAdvice ?? null);
         setSummary(boot.summary);
       })
       .catch(() => {});
 
     const unlisteners: Array<() => void> = [];
 
-    listen<EngineStatus>("lol:engine_status", (e) => setStatus(e.payload)).then(
-      (u) => unlisteners.push(u)
-    );
+    listen<EngineStatus>("lol:engine_status", (e) => {
+      setStatus(e.payload);
+      if (e.payload.phase === "champ_select" || e.payload.phase === "loading") {
+        setActiveTab("strat");
+      }
+    }).then((u) => unlisteners.push(u));
     listen<AppConfig>("lol:config_updated", (e) => setConfig(e.payload)).then(
       (u) => unlisteners.push(u)
     );
@@ -115,6 +126,12 @@ export function App() {
     }).then((u) => unlisteners.push(u));
     listen<BuildPathItem[]>("lol:build_path", (e) => {
       setBuildPath(e.payload || []);
+    }).then((u) => unlisteners.push(u));
+    listen<ChampSelectSnapshot | null>("lol:champ_select", (e) => {
+      setChampSelect(e.payload ?? null);
+    }).then((u) => unlisteners.push(u));
+    listen<ChampSelectAdvice | null>("lol:champ_select_advice", (e) => {
+      setChampSelectAdvice(e.payload ?? null);
     }).then((u) => unlisteners.push(u));
     listen<VisionInsight>("lol:vision", (e) => {
       if (e.payload.kind === "tab") {
@@ -322,14 +339,22 @@ export function App() {
       {activeTab === "strat" && (
         <main className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-3 p-3 overflow-hidden">
           <section className="xl:col-span-8 flex flex-col gap-3 min-h-0">
-            <HeroStatusCard
-              snapshot={snapshot}
-              lastMinimap={lastMinimap}
-              latestBuildHint={latestBuildHint}
-              buildPath={buildPath}
-              uiLanguage={config.uiLanguage}
-              onTestMinimap={handleTestMinimap}
-            />
+            {status.phase === "champ_select" && champSelect ? (
+              <ChampSelectPanel
+                champSelect={champSelect}
+                advice={champSelectAdvice}
+                uiLanguage={config.uiLanguage}
+              />
+            ) : (
+              <HeroStatusCard
+                snapshot={snapshot}
+                lastMinimap={lastMinimap}
+                latestBuildHint={latestBuildHint}
+                buildPath={buildPath}
+                uiLanguage={config.uiLanguage}
+                onTestMinimap={handleTestMinimap}
+              />
+            )}
             <StratFeed
               strats={strats}
               conversationId={status.conversationId}

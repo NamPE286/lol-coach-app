@@ -68,6 +68,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           label: `${t.phaseInGame} ${gameMode ? `· ${gameMode}` : ""}`,
           cls: "bg-[#0AC8B9]/15 text-[#CDFAFA] border-[#0AC8B9]/60",
         };
+      case "champ_select":
+        return {
+          label: t.phaseChampSelect,
+          cls: "bg-[#C89B3C]/25 text-[#F0E6D2] border-[#C89B3C] animate-pulse",
+        };
+      case "loading":
+        return {
+          label: t.phaseLoading,
+          cls: "bg-[#0AC8B9]/20 text-[#CDFAFA] border-[#0AC8B9] animate-pulse",
+        };
       case "waiting":
         return {
           label: t.phaseWaiting,

@@ -3,14 +3,17 @@ use crate::events::EventTracker;
 use crate::input::{
     now_epoch_ms, should_prompt_for_tab, LiveActionState, TabTrigger,
 };
+use crate::lcu::{discover_lockfile, LcuClient};
 use crate::llm::{
-    analyze_vision_stateless, answer_voice_out_of_game, build_strat_prompt,
-    generate_post_match_insight, parse_strat_response_ex, MatchConversation, StratLlmPayload,
+    analyze_champ_select_stateless, analyze_vision_stateless, answer_voice_out_of_game,
+    build_strat_prompt, generate_post_match_insight, parse_strat_response_ex,
+    MatchConversation, StratLlmPayload,
 };
 use crate::lol_api::{build_lol_http_client, fetch_live_game, normalize_snapshot};
 use crate::models::{
-    AppConfig, BuildPathItem, EngineStatus, LolWindowInfo, MatchSnapshot, MatchSummary, StratCall,
-    TimelineCheckpoint, TrackedEvent, UiBootstrapState, VisionInsight,
+    AppConfig, BuildPathItem, ChampSelectAdvice, ChampSelectSnapshot, EngineStatus,
+    LolWindowInfo, MatchSnapshot, MatchSummary, StratCall, TimelineCheckpoint, TrackedEvent,
+    UiBootstrapState, VisionInsight,
 };
 use crate::tts::TtsEngine;
 use crate::voice;
@@ -48,6 +51,8 @@ pub struct SharedCoachState {
     pub last_tab: RwLock<Option<VisionInsight>>,
     pub latest_build_hint: RwLock<Option<String>>,
     pub build_path: RwLock<Vec<BuildPathItem>>,
+    pub champ_select: RwLock<Option<ChampSelectSnapshot>>,
+    pub champ_select_advice: RwLock<Option<ChampSelectAdvice>>,
     pub timeline: RwLock<Vec<TimelineCheckpoint>>,
     pub vision_notes: RwLock<Vec<String>>,
     pub last_ended_vision_notes: RwLock<Vec<String>>,
@@ -57,6 +62,8 @@ pub struct SharedCoachState {
     pub overlay_manual_show: Arc<AtomicBool>,
     pub overlay_custom_position: Arc<AtomicBool>,
     pub overlay_peek_until_ms: Arc<AtomicU64>,
+    pub loading_prep_done: Arc<AtomicBool>,
+    pub prepped_fountain_tts: RwLock<Option<String>>,
     pub tab_trigger: RwLock<Option<Arc<TabTrigger>>>,
     pub strat_tx: RwLock<Option<mpsc::UnboundedSender<StratSignal>>>,
     pub worker_handles: RwLock<Vec<JoinHandle<()>>>,
@@ -81,6 +88,8 @@ impl SharedCoachState {
             last_tab: RwLock::new(None),
             latest_build_hint: RwLock::new(None),
             build_path: RwLock::new(Vec::new()),
+            champ_select: RwLock::new(None),
+            champ_select_advice: RwLock::new(None),
             timeline: RwLock::new(Vec::new()),
             vision_notes: RwLock::new(Vec::new()),
             last_ended_vision_notes: RwLock::new(Vec::new()),
@@ -90,6 +99,8 @@ impl SharedCoachState {
             overlay_manual_show: Arc::new(AtomicBool::new(false)),
             overlay_custom_position: Arc::new(AtomicBool::new(false)),
             overlay_peek_until_ms: Arc::new(AtomicU64::new(0)),
+            loading_prep_done: Arc::new(AtomicBool::new(false)),
+            prepped_fountain_tts: RwLock::new(None),
             tab_trigger: RwLock::new(None),
             strat_tx: RwLock::new(None),
             worker_handles: RwLock::new(Vec::new()),
@@ -107,6 +118,8 @@ impl SharedCoachState {
             last_tab: self.last_tab.read().await.clone(),
             latest_build_hint: self.latest_build_hint.read().await.clone(),
             build_path: self.build_path.read().await.clone(),
+            champ_select: self.champ_select.read().await.clone(),
+            champ_select_advice: self.champ_select_advice.read().await.clone(),
             summary: self.summary.read().await.clone(),
         }
     }
@@ -296,6 +309,90 @@ fn emit_status(app: &AppHandle, status: &EngineStatus) {
     let _ = app.emit("lol:engine_status", status.clone());
 }
 
+async fn trigger_overlay_peek(
+    app: &AppHandle,
+    state: &Arc<SharedCoachState>,
+    tab_trigger: &Arc<TabTrigger>,
+    peek_ms: u64,
+) {
+    let cfg = state.config.read().await.clone();
+    if !cfg.overlay_enabled || !cfg.overlay_peek_on_new_quest {
+        return;
+    }
+
+    let expires_at = now_epoch_ms() + peek_ms;
+    state
+        .overlay_peek_until_ms
+        .store(expires_at, Ordering::Relaxed);
+
+    let locked = state.overlay_locked.load(Ordering::Relaxed);
+    let custom_pos = state.overlay_custom_position.load(Ordering::Relaxed);
+    let lol_win = state.status.read().await.lol_window.clone();
+    let lol_minimized = lol_win
+        .as_ref()
+        .map(|w| w.found && w.is_minimized)
+        .unwrap_or(false);
+    if !lol_minimized {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            if let Some(ref w) = lol_win {
+                position_overlay_for_lol(&overlay, w, locked, custom_pos, true);
+            } else {
+                apply_overlay_win32_style(&overlay, locked, true);
+            }
+        }
+        let mut st = state.status.write().await;
+        if !st.overlay_visible {
+            st.overlay_visible = true;
+            emit_status(app, &st);
+        }
+    }
+
+    let app_peek = app.clone();
+    let state_peek = state.clone();
+    let tt_peek = tab_trigger.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(peek_ms + 60)).await;
+        if !state_peek.status.read().await.running {
+            return;
+        }
+        let peek_active =
+            now_epoch_ms() < state_peek.overlay_peek_until_ms.load(Ordering::Relaxed);
+        let cfg_now = state_peek.config.read().await.clone();
+        let locked = state_peek.overlay_locked.load(Ordering::Relaxed);
+        let manual_show = state_peek.overlay_manual_show.load(Ordering::Relaxed);
+        let tab_held = tt_peek.is_tab_held();
+        let (in_game, lol_minimized) = {
+            let st = state_peek.status.read().await;
+            (
+                st.phase == "in_game",
+                st.lol_window
+                    .as_ref()
+                    .map(|w| w.found && w.is_minimized)
+                    .unwrap_or(false),
+            )
+        };
+        let should_show = compute_overlay_should_show(
+            cfg_now.overlay_enabled,
+            locked,
+            manual_show,
+            in_game,
+            lol_minimized,
+            tab_held,
+            peek_active && cfg_now.overlay_peek_on_new_quest,
+        );
+        if !should_show {
+            if let Some(overlay) = app_peek.get_webview_window("overlay") {
+                let _ = overlay.hide();
+            }
+            let mut st = state_peek.status.write().await;
+            if st.overlay_visible {
+                st.overlay_visible = false;
+                emit_status(&app_peek, &st);
+            }
+        }
+    });
+}
+
 pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Result<(), String> {
     {
         let st = state.status.read().await;
@@ -365,6 +462,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
     let tab_trigger_api = tab_trigger.clone();
     let h_api = tokio::spawn(async move {
         let client = build_lol_http_client();
+        let mut lcu = LcuClient::new();
         let mut tracker = EventTracker::new();
         let mut prev_snap: Option<MatchSnapshot> = None;
         let mut last_tab_prompt = Instant::now();
@@ -372,6 +470,10 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         let mut was_in_game = false;
         let mut last_lol_win: Option<LolWindowInfo> = None;
         let mut tick_count: u64 = 0;
+        let mut last_draft_fp = String::new();
+        let mut last_draft_llm_at = Instant::now() - Duration::from_secs(10);
+        let draft_busy = Arc::new(AtomicBool::new(false));
+        let mut prepped_loading_game_id: Option<u64> = None;
 
         loop {
             if !state_api.status.read().await.running {
@@ -409,22 +511,36 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     tab_trigger_api.set_in_game(true);
                     if entered_match {
                         was_in_game = true;
+                        let already_prepped =
+                            state_api.loading_prep_done.swap(false, Ordering::SeqCst);
+                        let loading_in_flight = prepped_loading_game_id.is_some();
+                        prepped_loading_game_id = None;
+                        last_draft_fp.clear();
+                        *state_api.champ_select.write().await = None;
+                        *state_api.champ_select_advice.write().await = None;
+                        let _ = app_api.emit("lol:champ_select", None::<ChampSelectSnapshot>);
+                        let _ = app_api.emit("lol:champ_select_advice", None::<ChampSelectAdvice>);
+
                         tracker.reset();
                         tab_trigger_api.reset_capture_history();
                         tab_trigger_api.reset_action_state();
                         state_api.events.write().await.clear();
-                        state_api.strats.write().await.clear();
                         state_api.timeline.write().await.clear();
                         state_api.vision_notes.write().await.clear();
                         *state_api.summary.write().await = None;
                         *state_api.last_minimap.write().await = None;
                         *state_api.last_tab.write().await = None;
-                        *state_api.latest_build_hint.write().await = None;
-                        state_api.build_path.write().await.clear();
-                        state_api.overlay_peek_until_ms.store(0, Ordering::Relaxed);
-                        let _ = app_api.emit("lol:build_path", Vec::<BuildPathItem>::new());
                         last_tab_prompt = Instant::now();
                         last_checkpoint_secs = 0;
+
+                        if !already_prepped && !loading_in_flight {
+                            state_api.strats.write().await.clear();
+                            *state_api.latest_build_hint.write().await = None;
+                            state_api.build_path.write().await.clear();
+                            *state_api.prepped_fountain_tts.write().await = None;
+                            state_api.overlay_peek_until_ms.store(0, Ordering::Relaxed);
+                            let _ = app_api.emit("lol:build_path", Vec::<BuildPathItem>::new());
+                        }
 
                         if let Ok(detected) = tokio::task::spawn_blocking(detect_lol_window).await {
                             last_lol_win = Some(detected);
@@ -437,16 +553,36 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                             st.lol_window = last_lol_win.clone();
                             emit_status(&app_api, &st);
                         }
+
                         let vi_tts = state_api.tts.is_vietnamese();
-                        state_api.tts.speak_async(
-                            if vi_tts { "Vào trận rồi" } else { "Match started" },
-                            true,
-                        );
-                        let _ = strat_tx_api.send(StratSignal {
-                            trigger: "MatchStart".to_string(),
-                            events: vec![],
-                            voice_audio_path: None,
-                        });
+                        if already_prepped {
+                            let prep_tts = state_api
+                                .prepped_fountain_tts
+                                .write()
+                                .await
+                                .take()
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or_else(|| {
+                                    if vi_tts {
+                                        "Vào trận rồi, kiểm tra đồ khởi đầu ngay".to_string()
+                                    } else {
+                                        "Match started, check starter build".to_string()
+                                    }
+                                });
+                            state_api.tts.speak_async_with_ttl(prep_tts, true, 12_000);
+                            trigger_overlay_peek(&app_api, &state_api, &tab_trigger_api, 9_000)
+                                .await;
+                        } else if !loading_in_flight {
+                            state_api.tts.speak_async(
+                                if vi_tts { "Vào trận rồi" } else { "Match started" },
+                                true,
+                            );
+                            let _ = strat_tx_api.send(StratSignal {
+                                trigger: "MatchStart".to_string(),
+                                events: vec![],
+                                voice_audio_path: None,
+                            });
+                        }
                     }
 
                     // Pre-position overlay silently for TAB-safe left gutter, and show ONLY when TAB is held, peaking new quest, or unlocked/pinned
@@ -454,8 +590,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     let manual_show = state_api.overlay_manual_show.load(Ordering::Relaxed);
                     let custom_pos = state_api.overlay_custom_position.load(Ordering::Relaxed);
                     let tab_held = tab_trigger_api.is_tab_held();
-                    let peek_active =
-                        now_epoch_ms() < state_api.overlay_peek_until_ms.load(Ordering::Relaxed);
+                    let peek_active = cfg.overlay_peek_on_new_quest
+                        && now_epoch_ms() < state_api.overlay_peek_until_ms.load(Ordering::Relaxed);
                     let lol_minimized = last_lol_win
                         .as_ref()
                         .map(|w| w.found && w.is_minimized)
@@ -624,6 +760,9 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     tab_trigger_api.set_in_game(false);
                     if was_in_game {
                         was_in_game = false;
+                        prepped_loading_game_id = None;
+                        state_api.loading_prep_done.store(false, Ordering::Relaxed);
+                        *state_api.prepped_fountain_tts.write().await = None;
                         *state_api.snapshot.write().await = None;
                         tab_trigger_api.disarm();
                         tab_trigger_api.reset_capture_history();
@@ -648,17 +787,184 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         }
                         emit_status(&app_api, &st);
                     } else {
-                        let need_phase_upd = {
-                            let st = state_api.status.read().await;
-                            st.phase != "waiting" && st.phase != "ended"
-                        };
-                        if need_phase_upd || lol_win_changed {
-                            let mut st = state_api.status.write().await;
-                            if st.phase != "waiting" && st.phase != "ended" {
-                                st.phase = "waiting".to_string();
+                        // Poll League Client API (LCU lockfile) for Ban/Pick & Loading Screen detection
+                        let mut handled_lcu = false;
+                        if let Some(creds) = tokio::task::spawn_blocking(discover_lockfile)
+                            .await
+                            .ok()
+                            .flatten()
+                        {
+                            if let Some(lcu_phase) = lcu.fetch_gameflow_phase(&creds).await {
+                                if lcu_phase == "ChampSelect" {
+                                    handled_lcu = true;
+                                    prepped_loading_game_id = None;
+                                    state_api.loading_prep_done.store(false, Ordering::Relaxed);
+                                    if let Some(cs) = lcu.fetch_champ_select(&creds).await {
+                                        let fp = cs.state_fingerprint.clone();
+                                        let my_turn = cs.my_turn.clone();
+                                        *state_api.champ_select.write().await = Some(cs.clone());
+                                        let _ = app_api.emit("lol:champ_select", Some(cs.clone()));
+
+                                        {
+                                            let mut st = state_api.status.write().await;
+                                            st.phase = "champ_select".to_string();
+                                            st.lol_window = last_lol_win.clone();
+                                            emit_status(&app_api, &st);
+                                        }
+
+                                        let should_query = fp != last_draft_fp
+                                            && !draft_busy.load(Ordering::Relaxed)
+                                            && (my_turn != "none"
+                                                || last_draft_llm_at.elapsed()
+                                                    >= Duration::from_secs(3));
+                                        if should_query {
+                                            last_draft_fp = fp;
+                                            last_draft_llm_at = Instant::now();
+                                            draft_busy.store(true, Ordering::Relaxed);
+                                            let app_cs = app_api.clone();
+                                            let state_cs = state_api.clone();
+                                            let busy_cs = draft_busy.clone();
+                                            let cfg_cs = cfg.clone();
+                                            tokio::spawn(async move {
+                                                let effective_game_lang = if cfg_cs
+                                                    .game_language
+                                                    .eq_ignore_ascii_case("auto")
+                                                {
+                                                    state_cs
+                                                        .status
+                                                        .read()
+                                                        .await
+                                                        .detected_game_language
+                                                        .clone()
+                                                } else {
+                                                    cfg_cs.game_language.clone()
+                                                };
+                                                if let Ok(adv) = analyze_champ_select_stateless(
+                                                    &cfg_cs.strat_model,
+                                                    &cs,
+                                                    &cfg_cs.ui_language,
+                                                    &effective_game_lang,
+                                                    &cfg_cs.tts_language,
+                                                )
+                                                .await
+                                                {
+                                                    let still_in_cs = state_cs
+                                                        .status
+                                                        .read()
+                                                        .await
+                                                        .phase
+                                                        == "champ_select";
+                                                    if still_in_cs {
+                                                        if !adv.tts.trim().is_empty() {
+                                                            state_cs.tts.speak_async_with_ttl(
+                                                                adv.tts.clone(),
+                                                                cs.my_turn != "none",
+                                                                8_000,
+                                                            );
+                                                        }
+                                                        *state_cs
+                                                            .champ_select_advice
+                                                            .write()
+                                                            .await = Some(adv.clone());
+                                                        let _ = app_cs.emit(
+                                                            "lol:champ_select_advice",
+                                                            Some(adv),
+                                                        );
+                                                    }
+                                                }
+                                                busy_cs.store(false, Ordering::Relaxed);
+                                            });
+                                        }
+                                    }
+                                } else if lcu_phase == "InProgress" {
+                                    handled_lcu = true;
+                                    if state_api.champ_select.read().await.is_some() {
+                                        last_draft_fp.clear();
+                                        *state_api.champ_select.write().await = None;
+                                        *state_api.champ_select_advice.write().await = None;
+                                        let _ = app_api
+                                            .emit("lol:champ_select", None::<ChampSelectSnapshot>);
+                                        let _ = app_api.emit(
+                                            "lol:champ_select_advice",
+                                            None::<ChampSelectAdvice>,
+                                        );
+                                    }
+                                    if let Some((gid, loading_snap)) =
+                                        lcu.fetch_loading_snapshot(&creds, &cfg.player_name).await
+                                    {
+                                        *state_api.snapshot.write().await =
+                                            Some(loading_snap.clone());
+                                        let _ = app_api.emit("lol:state", loading_snap.clone());
+                                        {
+                                            let mut st = state_api.status.write().await;
+                                            if st.phase != "loading" || lol_win_changed {
+                                                st.phase = "loading".to_string();
+                                                st.lol_window = last_lol_win.clone();
+                                                emit_status(&app_api, &st);
+                                            }
+                                        }
+                                        if prepped_loading_game_id != Some(gid) {
+                                            prepped_loading_game_id = Some(gid);
+                                            state_api
+                                                .loading_prep_done
+                                                .store(false, Ordering::Relaxed);
+                                            *state_api.prepped_fountain_tts.write().await = None;
+                                            state_api.events.write().await.clear();
+                                            state_api.strats.write().await.clear();
+                                            state_api.timeline.write().await.clear();
+                                            state_api.vision_notes.write().await.clear();
+                                            *state_api.summary.write().await = None;
+                                            *state_api.last_minimap.write().await = None;
+                                            *state_api.last_tab.write().await = None;
+                                            *state_api.latest_build_hint.write().await = None;
+                                            state_api.build_path.write().await.clear();
+                                            let _ = app_api
+                                                .emit("lol:build_path", Vec::<BuildPathItem>::new());
+                                            let _ = app_api
+                                                .emit("lol:strats_sync", Vec::<StratCall>::new());
+
+                                            let vi_tts = state_api.tts.is_vietnamese();
+                                            state_api.tts.speak_async(
+                                                if vi_tts {
+                                                    "Đang tải trận, đang chuẩn bị chiến thuật và đồ"
+                                                } else {
+                                                    "Loading match, prepping strategy and build"
+                                                },
+                                                true,
+                                            );
+                                            let _ = strat_tx_api.send(StratSignal {
+                                                trigger: "LoadingScreenPrep".to_string(),
+                                                events: vec![],
+                                                voice_audio_path: None,
+                                            });
+                                        }
+                                    }
+                                }
                             }
-                            st.lol_window = last_lol_win.clone();
-                            emit_status(&app_api, &st);
+                        }
+
+                        if !handled_lcu {
+                            if state_api.champ_select.read().await.is_some() {
+                                last_draft_fp.clear();
+                                *state_api.champ_select.write().await = None;
+                                *state_api.champ_select_advice.write().await = None;
+                                let _ = app_api
+                                    .emit("lol:champ_select", None::<ChampSelectSnapshot>);
+                                let _ = app_api
+                                    .emit("lol:champ_select_advice", None::<ChampSelectAdvice>);
+                            }
+                            let need_phase_upd = {
+                                let st = state_api.status.read().await;
+                                st.phase != "waiting" && st.phase != "ended"
+                            };
+                            if need_phase_upd || lol_win_changed {
+                                let mut st = state_api.status.write().await;
+                                if st.phase != "waiting" && st.phase != "ended" {
+                                    st.phase = "waiting".to_string();
+                                }
+                                st.lol_window = last_lol_win.clone();
+                                emit_status(&app_api, &st);
+                            }
                         }
                     }
                     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -774,7 +1080,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             if !state_tab_ov.status.read().await.running {
                 break;
             }
-            let overlay_enabled = state_tab_ov.config.read().await.overlay_enabled;
+            let cfg_tab_ov = state_tab_ov.config.read().await.clone();
+            let overlay_enabled = cfg_tab_ov.overlay_enabled;
             let locked = state_tab_ov.overlay_locked.load(Ordering::Relaxed);
             let manual_show = state_tab_ov.overlay_manual_show.load(Ordering::Relaxed);
             let custom_pos = state_tab_ov.overlay_custom_position.load(Ordering::Relaxed);
@@ -786,8 +1093,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 .as_ref()
                 .map(|w| w.found && w.is_minimized)
                 .unwrap_or(false);
-            let peek_active =
-                now_epoch_ms() < state_tab_ov.overlay_peek_until_ms.load(Ordering::Relaxed);
+            let peek_active = cfg_tab_ov.overlay_peek_on_new_quest
+                && now_epoch_ms() < state_tab_ov.overlay_peek_until_ms.load(Ordering::Relaxed);
             let should_show = compute_overlay_should_show(
                 overlay_enabled,
                 locked,
@@ -1228,7 +1535,14 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     ended_snap = Some(last_snap);
                 }
                 _ = tokio::time::sleep(wait_dur) => {
-                    if state_strat.snapshot.read().await.is_some() {
+                    if state_strat
+                        .snapshot
+                        .read()
+                        .await
+                        .as_ref()
+                        .map(|s| s.in_game)
+                        .unwrap_or(false)
+                    {
                         pending_trigger = Some(StratSignal {
                             trigger: format!("Periodic{}s", periodic_secs),
                             events: vec![],
@@ -1297,7 +1611,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             let Some(snap) = state_strat.snapshot.read().await.clone() else {
                 continue;
             };
-            if !snap.in_game {
+            let is_loading_prep = sig.trigger.contains("LoadingScreenPrep");
+            if !snap.in_game && !is_loading_prep {
                 continue;
             }
 
@@ -1381,7 +1696,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             };
             let current_build_path = state_strat.build_path.read().await.clone();
             let is_voice = sig.voice_audio_path.is_some();
-            let is_match_start = sig.trigger.contains("MatchStart");
+            let is_match_start = sig.trigger.contains("MatchStart") || is_loading_prep;
             let prompt_snap = snap.clone();
             let prompt = build_strat_prompt(
                 is_first_turn,
@@ -1575,85 +1890,24 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         log.clone()
                     };
                     let is_pending_call = call.status == "pending";
+                    if is_loading_prep {
+                        *state_strat.prepped_fountain_tts.write().await = Some(call.tts.clone());
+                        state_strat.loading_prep_done.store(true, Ordering::SeqCst);
+                    }
                     let _ = app_strat.emit("lol:strat", call);
                     let _ = app_strat.emit("lol:strats_sync", synced_list);
 
-                    // Briefly auto-peek overlay when a new pending quest arrives (9s at MatchStart so starter buy + build path show before fountain gate opens, 5s otherwise)
-                    if is_pending_call && cfg.overlay_enabled {
+                    let live_in_game = state_strat
+                        .snapshot
+                        .read()
+                        .await
+                        .as_ref()
+                        .map(|s| s.in_game)
+                        .unwrap_or(false);
+                    if is_pending_call && live_in_game {
                         let peek_ms: u64 = if is_match_start { 9_000 } else { 5_000 };
-                        let expires_at = now_epoch_ms() + peek_ms;
-                        state_strat
-                            .overlay_peek_until_ms
-                            .store(expires_at, Ordering::Relaxed);
-
-                        let locked = state_strat.overlay_locked.load(Ordering::Relaxed);
-                        let custom_pos =
-                            state_strat.overlay_custom_position.load(Ordering::Relaxed);
-                        let lol_win = state_strat.status.read().await.lol_window.clone();
-                        let lol_minimized = lol_win
-                            .as_ref()
-                            .map(|w| w.found && w.is_minimized)
-                            .unwrap_or(false);
-                        if !lol_minimized {
-                            if let Some(overlay) = app_strat.get_webview_window("overlay") {
-                                if let Some(ref w) = lol_win {
-                                    position_overlay_for_lol(&overlay, w, locked, custom_pos, true);
-                                } else {
-                                    apply_overlay_win32_style(&overlay, locked, true);
-                                }
-                            }
-                            let mut st = state_strat.status.write().await;
-                            if !st.overlay_visible {
-                                st.overlay_visible = true;
-                                emit_status(&app_strat, &st);
-                            }
-                        }
-
-                        let app_peek = app_strat.clone();
-                        let state_peek = state_strat.clone();
-                        let tt_peek = tab_trigger_strat.clone();
-                        tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(peek_ms + 60)).await;
-                            if !state_peek.status.read().await.running {
-                                return;
-                            }
-                            let peek_active = now_epoch_ms()
-                                < state_peek.overlay_peek_until_ms.load(Ordering::Relaxed);
-                            let overlay_enabled = state_peek.config.read().await.overlay_enabled;
-                            let locked = state_peek.overlay_locked.load(Ordering::Relaxed);
-                            let manual_show =
-                                state_peek.overlay_manual_show.load(Ordering::Relaxed);
-                            let tab_held = tt_peek.is_tab_held();
-                            let (in_game, lol_minimized) = {
-                                let st = state_peek.status.read().await;
-                                (
-                                    st.phase == "in_game",
-                                    st.lol_window
-                                        .as_ref()
-                                        .map(|w| w.found && w.is_minimized)
-                                        .unwrap_or(false),
-                                )
-                            };
-                            let should_show = compute_overlay_should_show(
-                                overlay_enabled,
-                                locked,
-                                manual_show,
-                                in_game,
-                                lol_minimized,
-                                tab_held,
-                                peek_active,
-                            );
-                            if !should_show {
-                                if let Some(overlay) = app_peek.get_webview_window("overlay") {
-                                    let _ = overlay.hide();
-                                }
-                                let mut st = state_peek.status.write().await;
-                                if st.overlay_visible {
-                                    st.overlay_visible = false;
-                                    emit_status(&app_peek, &st);
-                                }
-                            }
-                        });
+                        trigger_overlay_peek(&app_strat, &state_strat, &tab_trigger_strat, peek_ms)
+                            .await;
                     }
                 }
                 Err(e) => {

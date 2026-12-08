@@ -1,6 +1,6 @@
 use crate::models::{
-    BuildPathItem, MatchSnapshot, MatchSummary, MinimapChampionSpot, PostMatchInsight, StratCall,
-    TrackedEvent, VisionInsight,
+    BuildPathItem, ChampSelectAdvice, ChampSelectSnapshot, ChampSuggestion, MatchSnapshot,
+    MatchSummary, MinimapChampionSpot, PostMatchInsight, StratCall, TrackedEvent, VisionInsight,
 };
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -667,22 +667,29 @@ RULES:\n\
         ));
     }
 
-    let is_match_start = trigger.contains("MatchStart") || (is_first_turn && snap.game_time_secs <= 45);
+    let is_loading_prep = trigger.contains("LoadingScreenPrep");
+    let is_match_start =
+        trigger.contains("MatchStart") || is_loading_prep || (is_first_turn && snap.game_time_secs <= 45);
     if is_match_start {
         let starter_hint_example = if game_lang.eq_ignore_ascii_case("vi") {
             "e.g. \"Mua ngay (500g): Khiên Doran + Bình Máu + Mắt Vật Tổ\""
         } else {
             "e.g. \"Buy now (500g): Doran's Shield + Health Potion + Stealth Ward\""
         };
+        let phase_note = if is_loading_prep {
+            "The match is currently on the LOADING SCREEN. Complete your full 5v5 prep NOW so fountain buy, 6-item build path, and top watch-outs appear the instant the match loads at 00:00."
+        } else {
+            "The match JUST started! Output IMMEDIATELY so the player buys BEFORE leaving fountain at 00:15."
+        };
         parts.push(format!(
-            "MATCH_START_BRIEFING (URGENT — FOUNTAIN GATE OPENS AT 00:15!):\n\
-The match JUST started! Analyze BOTH 5v5 team compositions (ALLIES vs ENEMIES), your lane matchup, and your starting `Gold`.\n\
-Output IMMEDIATELY so the player buys BEFORE leaving fountain:\n\
-- `priority`: \"opportunity\" (or \"warn\" if hard-countered), `importance`: 5, `is_macro`: false (so TTS speaks the starter buy immediately!).\n\
+            "MATCH_START_BRIEFING (URGENT — FOUNTAIN PREP!):\n\
+{phase_note}\n\
+Analyze BOTH 5v5 team compositions (ALLIES vs ENEMIES), your lane matchup, and your starting `Gold`.\n\
+- `priority`: \"opportunity\" (or \"warn\" if hard-countered), `importance`: 5, `is_macro`: false (so TTS speaks the starter buy directly!).\n\
 - `build_hint`: EXACT starter item(s) + trinket to buy right now in fountain ({starter_hint_example}).\n\
 - `build_path`: Full 5-6 COMPLETED/MAJOR items in purchase order tailored to the enemy team comp.\n\
-- `tts`: Concise 6-15 words naming the EXACT starter item(s) to buy right now + opening level-1/lane plan.\n\
-- `chat`: 3 compact lines: (1) Comp & Matchup, (2) Fountain Starter Buy, (3) Opening Lane/Jungle Gameplan."
+- `tts`: Concise 6-15 words naming the EXACT starter item(s) to buy right now + top level-1/lane watch-out.\n\
+- `chat`: 3 compact lines: (1) Comp & Matchup, (2) Fountain Starter Buy, (3) Level-1 / Early Watch-outs."
         ));
     }
 
@@ -1236,6 +1243,182 @@ pub async fn generate_post_match_insight(
     Ok((insight, md, started.elapsed().as_millis() as u64))
 }
 
+pub fn build_champ_select_prompt(
+    cs: &ChampSelectSnapshot,
+    ui_lang: &str,
+    game_lang: &str,
+    tts_lang: &str,
+) -> String {
+    let allies_line = cs
+        .allies
+        .iter()
+        .map(|s| {
+            let pick = if !s.champion.is_empty() {
+                s.champion.clone()
+            } else if !s.hover.is_empty() {
+                format!("Hover({})", s.hover)
+            } else {
+                "Empty".to_string()
+            };
+            format!(
+                "#{} {}{} [{}]{}",
+                s.pick_order,
+                if s.position.is_empty() { "FLEX" } else { &s.position },
+                if s.is_me { " (YOU)" } else { "" },
+                pick,
+                if s.is_picking { " *ACTIVE*" } else { "" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+
+    let enemies_line = cs
+        .enemies
+        .iter()
+        .map(|s| {
+            let pick = if !s.champion.is_empty() {
+                s.champion.clone()
+            } else {
+                "Hidden/TBD".to_string()
+            };
+            format!("#{} [{}]{}", s.pick_order, pick, if s.is_picking { " *ACTIVE*" } else { "" })
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+
+    let ui_l = if ui_lang.eq_ignore_ascii_case("en") { "ENGLISH" } else { "VIETNAMESE" };
+    let game_l = if game_lang.eq_ignore_ascii_case("vi") { "VIETNAMESE" } else { "ENGLISH" };
+    let tts_l = if tts_lang.eq_ignore_ascii_case("en") { "ENGLISH" } else { "VIETNAMESE" };
+
+    format!(
+        "You are a Master/Challenger League of Legends Draft & Macro Coach analyzing LIVE Ban/Pick.\n\
+PHASE: {} ({}s left) | MY_POSITION: {} | MY_TURN: {} | MY_PICK: {} | MY_HOVER: {}\n\
+ALLIES: {allies_line}\n\
+ENEMIES: {enemies_line}\n\
+ALLY_BANS: [{}] | ENEMY_BANS: [{}]\n\n\
+Provide concise, actionable draft advice in {ui_l} (keep champion names standard LoL names / {game_l} terms):\n\
+1. `suggested_picks`: Top 3 best champions for MY_POSITION (counter revealed enemies, synergize with allies, avoid banned/picked champs, balance AD/AP/frontline/CC). If I already locked a champ (`MY_PICK` is set), suggest top synergy picks/builds or lane adjustments instead.\n\
+2. `suggested_bans`: 2-3 high-priority bans against our comp/lane if still in ban phase, else `[]`.\n\
+3. `swap_strategy`: Specific recommendation on **pick-order swap** (e.g. swap pick order with #4/#5 Support or Bot to secure late counter-pick for Top/Mid) OR **lane/champion swap** with a specific ally teammate (e.g. trade lane/champ if hard countered). Say clearly why.\n\
+4. `comp_analysis`: 1-2 lines on win condition & team comp balance.\n\
+5. `tts`: If `MY_TURN` is \"ban\" or \"pick\" OR there is a crucial swap/counter tip, output 5-14 spoken words in {tts_l}; otherwise `\"\"`.\n\n\
+Reply STRICTLY as ONE raw JSON object (no markdown fences):\n\
+{{\"headline\":\"...\",\"suggested_picks\":[{{\"champion\":\"Garen\",\"role\":\"Counter\",\"reason\":\"...\"}}],\"suggested_bans\":[\"...\"],\"swap_strategy\":\"...\",\"comp_analysis\":\"...\",\"tts\":\"...\"}}",
+        cs.phase_timer,
+        cs.time_left_secs,
+        if cs.my_position.is_empty() { "FLEX" } else { &cs.my_position },
+        cs.my_turn,
+        if cs.my_champion.is_empty() { "None" } else { &cs.my_champion },
+        if cs.my_hover.is_empty() { "None" } else { &cs.my_hover },
+        cs.ally_bans.join(", "),
+        cs.enemy_bans.join(", "),
+    )
+}
+
+pub fn parse_champ_select_advice(raw: &str, latency_ms: u64) -> ChampSelectAdvice {
+    #[derive(Deserialize, Default)]
+    struct RawAdvice {
+        #[serde(default)]
+        headline: String,
+        #[serde(default)]
+        suggested_picks: Vec<ChampSuggestion>,
+        #[serde(default)]
+        suggested_bans: Vec<String>,
+        #[serde(default)]
+        swap_strategy: String,
+        #[serde(default)]
+        comp_analysis: String,
+        #[serde(default)]
+        tts: String,
+    }
+
+    if let Some(json_str) = extract_json_object(raw) {
+        if let Ok(parsed) = serde_json::from_str::<RawAdvice>(&json_str) {
+            return ChampSelectAdvice {
+                timestamp: Local::now().format("%H:%M:%S").to_string(),
+                headline: parsed.headline.trim().to_string(),
+                suggested_picks: parsed.suggested_picks.into_iter().take(4).collect(),
+                suggested_bans: parsed.suggested_bans.into_iter().take(4).collect(),
+                swap_strategy: parsed.swap_strategy.trim().to_string(),
+                comp_analysis: parsed.comp_analysis.trim().to_string(),
+                tts: parsed.tts.trim().to_string(),
+                latency_ms,
+            };
+        }
+    }
+
+    ChampSelectAdvice {
+        timestamp: Local::now().format("%H:%M:%S").to_string(),
+        headline: raw.trim().chars().take(160).collect(),
+        suggested_picks: vec![],
+        suggested_bans: vec![],
+        swap_strategy: String::new(),
+        comp_analysis: String::new(),
+        tts: String::new(),
+        latency_ms,
+    }
+}
+
+pub async fn analyze_champ_select_stateless(
+    model: &str,
+    cs: &ChampSelectSnapshot,
+    ui_lang: &str,
+    game_lang: &str,
+    tts_lang: &str,
+) -> Result<ChampSelectAdvice, String> {
+    let started = Instant::now();
+    let prompt = build_champ_select_prompt(cs, ui_lang, game_lang, tts_lang);
+
+    let mut cmd = Command::new("agy");
+    cmd.arg("-p")
+        .arg(&prompt)
+        .arg("--model")
+        .arg(model)
+        .arg("--effort")
+        .arg("low")
+        .arg("--output-format")
+        .arg("json")
+        .arg("--disable-slash-commands")
+        .arg("--dangerously-skip-permissions")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = tokio::time::timeout(Duration::from_secs(18), cmd.output())
+        .await
+        .map_err(|_| "Champ select agy call timed out (18s)".to_string())?
+        .map_err(|e| format!("Failed to run champ select agy: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Champ select agy exited {}: {}", output.status, stderr));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: Value = serde_json::from_str(stdout.trim())
+        .map_err(|e| format!("Parse champ select agy JSON failed: {e}"))?;
+
+    if envelope.get("status").and_then(|s| s.as_str()) != Some("SUCCESS") {
+        let err = envelope
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("champ select failed");
+        return Err(err.to_string());
+    }
+
+    let raw_resp = envelope
+        .get("response")
+        .and_then(|r| r.as_str())
+        .unwrap_or("");
+    Ok(parse_champ_select_advice(
+        raw_resp,
+        started.elapsed().as_millis() as u64,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1364,5 +1547,18 @@ mod tests {
             parsed.tts,
             "Mua Khiên Doran và Bình Máu, đánh an toàn chờ cấp 6"
         );
+    }
+
+    #[test]
+    fn test_parse_champ_select_advice_json() {
+        let raw = r#"```json
+{"headline":"Ưu tiên đấu sĩ chống Rumble ở Top","suggested_picks":[{"champion":"Garen","role":"Counter","reason":"Mạnh từ cấp 6, hồi phục tốt"}],"suggested_bans":["Vayne"],"swap_strategy":"Đổi thứ tự pick xuống #5 với Sup để né bị counter","comp_analysis":"Đội hình thiếu mở giao tranh","tts":"Khóa Garen hoặc xin đổi xuống cuối nhé"}
+```"#;
+        let adv = parse_champ_select_advice(raw, 450);
+        assert_eq!(adv.suggested_picks.len(), 1);
+        assert_eq!(adv.suggested_picks[0].champion, "Garen");
+        assert_eq!(adv.suggested_bans, vec!["Vayne"]);
+        assert!(adv.swap_strategy.contains("#5"));
+        assert!(adv.tts.contains("Garen"));
     }
 }

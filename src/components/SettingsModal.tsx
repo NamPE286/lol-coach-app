@@ -447,6 +447,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {t.enableOverlay}
             </label>
           </div>
+
+          <div className="pt-1 border-t border-[#463714]/60">
+            <label className="flex items-center gap-2 text-[#CDFAFA] cursor-pointer text-[11px]">
+              <input
+                type="checkbox"
+                checked={form.overlayPeekOnNewQuest ?? true}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    overlayPeekOnNewQuest: e.target.checked,
+                  })
+                }
+                className="accent-[#0AC8B9]"
+              />
+              {t.enableOverlayPeek}
+            </label>
+          </div>
         </div>
 
         <div className="flex justify-end gap-2 px-5 py-3 bg-[#050C17] border-t border-[#785A28]/70 shrink-0">
