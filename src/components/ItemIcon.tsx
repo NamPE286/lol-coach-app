@@ -10,9 +10,9 @@ interface ItemIconProps {
 }
 
 const SIZE_CLASSES: Record<"xs" | "sm" | "md", string> = {
-  xs: "w-5 h-5 rounded",
-  sm: "w-7 h-7 rounded-md",
-  md: "w-8 h-8 rounded-md",
+  xs: "w-5 h-5 rounded-[2px]",
+  sm: "w-7 h-7 rounded-[2px]",
+  md: "w-8 h-8 rounded-[2px]",
 };
 
 export const ItemIcon: React.FC<ItemIconProps> = ({
@@ -28,7 +28,7 @@ export const ItemIcon: React.FC<ItemIconProps> = ({
     return (
       <span
         title={item.name}
-        className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#161f33] border border-[#25314d] text-[10px] text-slate-200 max-w-[110px] truncate"
+        className="inline-flex items-center px-1.5 py-0.5 rounded-[2px] bg-[#010A13] border border-[#785A28] text-[10px] text-[#F0E6D2] max-w-[110px] truncate"
       >
         {item.name}
       </span>
@@ -42,7 +42,7 @@ export const ItemIcon: React.FC<ItemIconProps> = ({
       title={item.name}
       loading="lazy"
       onError={() => setFailed(true)}
-      className={`${SIZE_CLASSES[size]} border border-[#c8aa6e]/40 bg-[#0a0e17] object-cover shrink-0 shadow-sm`}
+      className={`${SIZE_CLASSES[size]} border border-[#785A28] hover:border-[#C8AA6E] bg-[#010A13] object-cover shrink-0 shadow-[inset_0_0_4px_rgba(0,0,0,0.8)] transition-colors`}
     />
   );
 };
@@ -51,6 +51,7 @@ interface ItemIconRowProps {
   items: ItemSnapshot[];
   size?: "xs" | "sm" | "md";
   showNames?: boolean;
+  slots?: number;
   emptyText?: string;
 }
 
@@ -58,19 +59,24 @@ export const ItemIconRow: React.FC<ItemIconRowProps> = ({
   items,
   size = "sm",
   showNames = false,
+  slots,
   emptyText,
 }) => {
   const { version } = useDDragon();
+  const emptyCount =
+    typeof slots === "number" && slots > (items?.length ?? 0)
+      ? slots - (items?.length ?? 0)
+      : 0;
 
-  if (!items || items.length === 0) {
+  if ((!items || items.length === 0) && !slots) {
     return emptyText ? (
-      <span className="text-xs text-slate-500 italic">{emptyText}</span>
+      <span className="text-xs text-[#A09B8C] italic">{emptyText}</span>
     ) : null;
   }
 
   return (
     <div className="space-y-1">
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1">
         {items.map((item, idx) => (
           <ItemIcon
             key={`${item.id}-${idx}`}
@@ -79,9 +85,15 @@ export const ItemIconRow: React.FC<ItemIconRowProps> = ({
             version={version}
           />
         ))}
+        {Array.from({ length: emptyCount }).map((_, idx) => (
+          <span
+            key={`empty-${idx}`}
+            className={`${SIZE_CLASSES[size]} border border-[#463714]/70 bg-[#010A13]/85 shrink-0`}
+          />
+        ))}
       </div>
-      {showNames && (
-        <p className="text-[10px] text-slate-400 leading-tight truncate">
+      {showNames && items.length > 0 && (
+        <p className="text-[10px] text-[#A09B8C] leading-tight truncate">
           {items.map((i) => i.name).join(" · ")}
         </p>
       )}
@@ -103,11 +115,11 @@ export const BuildHintBadge: React.FC<BuildHintBadgeProps> = ({
 
   return (
     <div
-      className={`flex items-center gap-2 rounded-lg bg-[#c8aa6e]/15 border border-[#c8aa6e]/40 text-[#f0e6d2] ${
+      className={`flex items-center gap-2 rounded-[2px] bg-[#0B172B] border border-[#785A28] border-l-2 border-l-[#C89B3C] text-[#F0E6D2] ${
         compact ? "px-2 py-1 text-[11px]" : "px-2.5 py-1.5 text-xs"
       }`}
     >
-      <Compass className="w-3.5 h-3.5 text-[#c8aa6e] shrink-0" />
+      <Compass className="w-3.5 h-3.5 text-[#C89B3C] shrink-0" />
       <span className="truncate font-medium flex-1">{hint}</span>
       {matched.length > 0 && (
         <div className="flex items-center gap-1 shrink-0">

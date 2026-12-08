@@ -34,23 +34,23 @@ const STATUS_ORDER: Record<string, number> = {
 const IMPORTANCE_LABELS: Record<number, { text: string; cls: string }> = {
   5: {
     text: "★5 KHẨN CẤP",
-    cls: "bg-rose-500/25 text-rose-200 border-rose-400/50",
+    cls: "bg-[#3B1016] text-[#FFD0D2] border-[#D13639]",
   },
   4: {
     text: "★4 CƠ HỘI",
-    cls: "bg-emerald-500/25 text-emerald-200 border-emerald-400/50",
+    cls: "bg-[#07262B] text-[#CDFAFA] border-[#0AC8B9]",
   },
   3: {
     text: "★3 QUAN TRỌNG",
-    cls: "bg-amber-500/25 text-amber-200 border-amber-400/50",
+    cls: "bg-[#2A1F0B] text-[#F0E6D2] border-[#C89B3C]",
   },
   2: {
     text: "★2 THƯỜNG",
-    cls: "bg-cyan-500/20 text-cyan-200 border-cyan-400/40",
+    cls: "bg-[#091428] text-[#C8AA6E] border-[#785A28]",
   },
   1: {
     text: "★1 NHẸ",
-    cls: "bg-slate-700/50 text-slate-300 border-slate-600",
+    cls: "bg-[#010A13] text-[#A09B8C] border-[#463714]",
   },
 };
 
@@ -95,41 +95,41 @@ export const StratFeed: React.FC<StratFeedProps> = ({
   const priorityIcon = (priority: string) => {
     switch (priority) {
       case "danger":
-        return <Flame className="w-4 h-4 text-rose-400 shrink-0" />;
+        return <Flame className="w-4 h-4 text-[#D13639] shrink-0" />;
       case "opportunity":
-        return <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />;
+        return <Sparkles className="w-4 h-4 text-[#0AC8B9] shrink-0" />;
       case "warn":
-        return <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />;
+        return <AlertTriangle className="w-4 h-4 text-[#C89B3C] shrink-0" />;
       default:
-        return <Info className="w-4 h-4 text-cyan-400 shrink-0" />;
+        return <Info className="w-4 h-4 text-[#C8AA6E] shrink-0" />;
     }
   };
 
   const cardContainerStyle = (s: StratCall) => {
     if (s.status === "completed") {
-      return "border-emerald-500/40 bg-emerald-950/20 opacity-85";
+      return "border-[#1E6E52] border-l-[3px] border-l-[#2ED88B] bg-[#071D17]/80 opacity-85";
     }
     if (s.status === "failed") {
-      return "border-rose-500/35 bg-rose-950/15 opacity-70";
+      return "border-[#5E1C20] border-l-[3px] border-l-[#D13639]/70 bg-[#1B090D]/65 opacity-70";
     }
     switch (s.priority) {
       case "danger":
-        return "border-rose-500/70 bg-rose-950/35 shadow-sm shadow-rose-950/40";
+        return "border-[#D13639]/80 border-l-[3px] border-l-[#D13639] bg-gradient-to-r from-[#2B0C12]/90 to-[#091428]/95";
       case "opportunity":
-        return "border-emerald-500/70 bg-emerald-950/30 shadow-sm shadow-emerald-950/40";
+        return "border-[#0AC8B9]/75 border-l-[3px] border-l-[#0AC8B9] bg-gradient-to-r from-[#07232A]/90 to-[#091428]/95";
       case "warn":
-        return "border-amber-500/60 bg-amber-950/25";
+        return "border-[#C89B3C]/75 border-l-[3px] border-l-[#C89B3C] bg-gradient-to-r from-[#241B0A]/85 to-[#091428]/95";
       default:
-        return "border-[#25314d] bg-[#161f33]/80";
+        return "border-[#785A28]/75 border-l-[3px] border-l-[#C8AA6E] bg-[#0A1428]/90";
     }
   };
 
   return (
-    <div className="rounded-xl bg-[#111827] border border-[#25314d] p-4 flex flex-col min-h-0 flex-1">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-bold tracking-wide text-[#f0e6d2] uppercase flex items-center gap-1.5">
-            <Star className="w-4 h-4 text-[#c8aa6e]" /> Mục tiêu chiến thuật
+    <div className="hex-panel p-4 flex flex-col min-h-0 flex-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-[#463714]/80">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="font-lol-display text-sm font-bold tracking-[0.09em] text-[#F0E6D2] uppercase flex items-center gap-1.5">
+            <Star className="w-4 h-4 text-[#C89B3C]" /> Mục tiêu chiến thuật
           </h2>
           <div className="flex items-center gap-1 text-[11px]">
             {(
@@ -143,10 +143,10 @@ export const StratFeed: React.FC<StratFeedProps> = ({
               <button
                 key={tab.id}
                 onClick={() => setFilter(tab.id)}
-                className={`px-2 py-0.5 rounded-md border font-medium transition ${
+                className={`px-2.5 py-0.5 rounded-[2px] border font-semibold transition ${
                   filter === tab.id
-                    ? "bg-[#c8aa6e]/20 border-[#c8aa6e] text-[#f0e6d2]"
-                    : "bg-[#161f33] border-[#25314d] text-slate-400 hover:text-slate-200"
+                    ? "bg-[#C89B3C]/20 border-[#C89B3C] text-[#F0E6D2]"
+                    : "bg-[#010A13] border-[#463714] text-[#A09B8C] hover:text-[#F0E6D2] hover:border-[#785A28]"
                 }`}
               >
                 {tab.label}
@@ -156,7 +156,7 @@ export const StratFeed: React.FC<StratFeedProps> = ({
         </div>
         {conversationId && (
           <span
-            className="text-[10px] font-mono text-slate-500 truncate max-w-[180px]"
+            className="text-[10px] font-mono text-[#A09B8C] truncate max-w-[180px]"
             title={conversationId}
           >
             conv: {conversationId.slice(0, 8)}...
@@ -166,8 +166,8 @@ export const StratFeed: React.FC<StratFeedProps> = ({
 
       <div className="space-y-2.5 overflow-y-auto pr-1 flex-1">
         {sortedStrats.length === 0 ? (
-          <div className="py-12 text-center text-slate-500 text-sm">
-            Các mục tiêu chiến thuật (đã sort theo độ quan trọng) sẽ hiển thị khi trận bắt đầu.
+          <div className="py-12 text-center text-[#A09B8C] text-sm">
+            Các mục tiêu chiến thuật (tự động sắp xếp theo độ quan trọng) sẽ xuất hiện khi trận đấu bắt đầu.
           </div>
         ) : (
           sortedStrats.map((s) => {
@@ -177,46 +177,48 @@ export const StratFeed: React.FC<StratFeedProps> = ({
             return (
               <div
                 key={s.id}
-                className={`rounded-xl border p-3 transition ${cardContainerStyle(s)}`}
+                className={`rounded-[2px] border p-3 transition ${cardContainerStyle(
+                  s
+                )}`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {priorityIcon(s.priority)}
-                    <span className="px-1.5 py-0.5 rounded bg-[#0a0e17] border border-[#25314d] font-mono text-[10px] font-bold text-slate-300">
+                    <span className="px-1.5 py-0.5 rounded-[2px] bg-[#010A13] border border-[#785A28] font-mono text-[10px] font-bold text-[#F0E6D2]">
                       {s.shortId || "G"}
                     </span>
-                    <span className="font-mono text-xs font-bold text-[#c8aa6e]">
+                    <span className="font-mono text-xs font-bold text-[#C8AA6E]">
                       {s.gameTime}
                     </span>
                     <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold border ${impMeta.cls}`}
+                      className={`px-2 py-0.5 rounded-[2px] text-[10px] font-bold border ${impMeta.cls}`}
                     >
                       {impMeta.text}
                     </span>
 
                     {status === "completed" ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/25 text-emerald-200 border border-emerald-400/50">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] text-[10px] font-bold bg-[#0E3629] text-[#6EE7B7] border border-[#2ED88B]/60">
                         <CheckCircle2 className="w-3 h-3" /> LÀM ĐƯỢC
                       </span>
                     ) : status === "failed" ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] text-[10px] font-bold bg-[#3B1016] text-[#FFD0D2] border border-[#D13639]/60">
                         <XCircle className="w-3 h-3" /> KHÔNG ĐẠT
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/40">
-                        <Clock className="w-3 h-3" /> CHƯA LÀM
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] text-[10px] font-bold bg-[#2A1F0B] text-[#F0E6D2] border border-[#C89B3C]/70">
+                        <Clock className="w-3 h-3 text-[#C89B3C]" /> CHƯA LÀM
                       </span>
                     )}
 
                     {s.isMacro && (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-cyan-500/20 text-cyan-200 border border-cyan-400/40">
+                      <span className="px-1.5 py-0.5 rounded-[2px] text-[10px] font-bold uppercase bg-[#071C28] text-[#CDFAFA] border border-[#0AC8B9]/60">
                         MACRO
                       </span>
                     )}
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] text-slate-400 font-mono mr-1">
+                    <span className="text-[10px] text-[#A09B8C] font-mono mr-1">
                       {s.trigger} · {s.latencyMs}ms
                     </span>
                     {onUpdateGoalStatus && (
@@ -225,7 +227,7 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                           <button
                             onClick={() => onUpdateGoalStatus(s.id, "completed")}
                             title="Đánh dấu Làm được"
-                            className="p-1 rounded bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30"
+                            className="p-1 rounded-[2px] bg-[#0E3629] hover:bg-[#16523F] text-[#6EE7B7] border border-[#2ED88B]/50"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                           </button>
@@ -234,7 +236,7 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                           <button
                             onClick={() => onUpdateGoalStatus(s.id, "failed")}
                             title="Đánh dấu Không đạt"
-                            className="p-1 rounded bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/30"
+                            className="p-1 rounded-[2px] bg-[#3B1016] hover:bg-[#541720] text-[#FFD0D2] border border-[#D13639]/50"
                           >
                             <XCircle className="w-3.5 h-3.5" />
                           </button>
@@ -243,7 +245,7 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                           <button
                             onClick={() => onUpdateGoalStatus(s.id, "pending")}
                             title="Đặt lại Chưa làm"
-                            className="p-1 rounded bg-slate-700/40 hover:bg-slate-700 text-slate-300 border border-slate-600"
+                            className="hex-btn p-1 text-[#A09B8C] hover:text-[#F0E6D2]"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                           </button>
@@ -256,15 +258,15 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                 <p
                   className={`text-sm font-medium leading-snug whitespace-pre-line ${
                     status === "failed"
-                      ? "line-through text-slate-400"
-                      : "text-slate-100"
+                      ? "line-through text-[#A09B8C]"
+                      : "text-[#F0E6D2]"
                   }`}
                 >
                   {s.chat}
                 </p>
 
                 {s.statusReason && (
-                  <p className="mt-1 text-[11px] italic text-slate-300">
+                  <p className="mt-1 text-[11px] italic text-[#C8AA6E]">
                     Kết quả: {s.statusReason}
                   </p>
                 )}
@@ -276,9 +278,9 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                 )}
 
                 {s.tts && (
-                  <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-300">
-                    <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span className="font-mono text-emerald-200">"{s.tts}"</span>
+                  <div className="mt-2 flex items-center gap-1.5 text-xs">
+                    <Volume2 className="w-3.5 h-3.5 text-[#0AC8B9] shrink-0" />
+                    <span className="font-mono text-[#CDFAFA]">"{s.tts}"</span>
                   </div>
                 )}
               </div>

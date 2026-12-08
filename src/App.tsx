@@ -83,7 +83,7 @@ export function App() {
       (u) => unlisteners.push(u)
     );
     listen<TrackedEvent>("lol:event", (e) => {
-      setEvents((prev) => [...prev.slice(-119), e.payload]);
+      setEvents((prev) => [...prev.slice(-199), e.payload]);
     }).then((u) => unlisteners.push(u));
     listen<StratCall>("lol:strat", (e) => {
       setStrats((prev) => {
@@ -198,7 +198,7 @@ export function App() {
         opportunity: "none",
         danger: "none",
         objectiveTimers: "",
-        summary: "Manual bottom-right 1/4 screen capture OK",
+        summary: "Chụp 1/4 góc dưới phải thành công",
         latencyMs: 0,
         previewB64: b64,
       });
@@ -220,7 +220,7 @@ export function App() {
     (snapshot?.allies.length ?? 0) + (snapshot?.enemies.length ?? 0);
 
   return (
-    <div className="min-h-screen h-screen flex flex-col bg-[#0a0e17] text-slate-100 overflow-hidden">
+    <div className="min-h-screen h-screen flex flex-col hex-bg text-[#F0E6D2] overflow-hidden">
       <TopBar
         status={status}
         gameTime={snapshot?.gameTime}
@@ -239,19 +239,17 @@ export function App() {
         onOpenSettings={() => setShowSettings(true)}
       />
 
-      {/* Clean Tab Navigation Bar */}
-      <nav className="flex items-center gap-2 px-4 py-2 bg-[#0d1320] border-b border-[#25314d] text-xs">
+      {/* LoL Hextech Client Navigation Bar */}
+      <nav className="flex items-stretch gap-1 px-4 bg-[#050D1A]/95 border-b border-[#785A28]/60 text-xs">
         <button
           onClick={() => setActiveTab("strat")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold border transition ${
-            activeTab === "strat"
-              ? "bg-[#c8aa6e]/20 border-[#c8aa6e] text-[#f0e6d2]"
-              : "bg-[#111827] border-[#25314d] text-slate-400 hover:text-slate-200"
+          className={`flex items-center gap-2 px-4 py-2.5 font-lol-display font-bold uppercase tracking-[0.09em] ${
+            activeTab === "strat" ? "hex-tab-active" : "hex-tab"
           }`}
         >
-          <Swords className="w-3.5 h-3.5 text-[#c8aa6e]" /> Live Strat & Mục tiêu
+          <Swords className="w-3.5 h-3.5 text-[#C89B3C]" /> Live Strat & Mục tiêu
           {pendingGoalsCount > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-200 font-mono text-[10px]">
+            <span className="px-1.5 py-0.2 rounded-[2px] bg-[#C89B3C]/20 border border-[#C89B3C]/50 text-[#F0E6D2] font-mono text-[10px]">
               {pendingGoalsCount}
             </span>
           )}
@@ -259,15 +257,13 @@ export function App() {
 
         <button
           onClick={() => setActiveTab("players")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold border transition ${
-            activeTab === "players"
-              ? "bg-[#c8aa6e]/20 border-[#c8aa6e] text-[#f0e6d2]"
-              : "bg-[#111827] border-[#25314d] text-slate-400 hover:text-slate-200"
+          className={`flex items-center gap-2 px-4 py-2.5 font-lol-display font-bold uppercase tracking-[0.09em] ${
+            activeTab === "players" ? "hex-tab-active" : "hex-tab"
           }`}
         >
-          <Users className="w-3.5 h-3.5 text-sky-400" /> Players & Trang bị
+          <Users className="w-3.5 h-3.5 text-[#0AC8B9]" /> Players & Trang bị
           {totalPlayers > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full bg-sky-500/20 text-sky-200 font-mono text-[10px]">
+            <span className="px-1.5 py-0.2 rounded-[2px] bg-[#0AC8B9]/15 border border-[#0AC8B9]/40 text-[#CDFAFA] font-mono text-[10px]">
               {snapshot?.allies.length ?? 0}v{snapshot?.enemies.length ?? 0}
             </span>
           )}
@@ -275,24 +271,22 @@ export function App() {
 
         <button
           onClick={() => setActiveTab("summary")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold border transition ${
-            activeTab === "summary"
-              ? "bg-[#c8aa6e]/20 border-[#c8aa6e] text-[#f0e6d2]"
-              : "bg-[#111827] border-[#25314d] text-slate-400 hover:text-slate-200"
+          className={`flex items-center gap-2 px-4 py-2.5 font-lol-display font-bold uppercase tracking-[0.09em] ${
+            activeTab === "summary" ? "hex-tab-active" : "hex-tab"
           }`}
         >
-          <Trophy className="w-3.5 h-3.5 text-[#c8aa6e]" /> Overview & Insight
+          <Trophy className="w-3.5 h-3.5 text-[#C89B3C]" /> Overview & Insight
           {summary?.insightStatus === "generating" ? (
-            <Loader2 className="w-3 h-3 text-cyan-400 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 text-[#0AC8B9] animate-spin" />
           ) : summary?.insightStatus === "ready" ? (
-            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <span className="w-2 h-2 rounded-full bg-[#0AC8B9] shadow-[0_0_6px_#0AC8B9]" />
           ) : null}
         </button>
       </nav>
 
       {status.lastError && (
-        <div className="px-4 py-1.5 bg-rose-950/60 border-b border-rose-500/40 text-xs text-rose-200 font-mono">
-          Error: {status.lastError}
+        <div className="px-4 py-1.5 bg-[#3B1016]/90 border-b border-[#D13639]/70 text-xs text-[#FFD0D2] font-mono">
+          Lỗi: {status.lastError}
         </div>
       )}
 
@@ -335,8 +329,16 @@ export function App() {
               onRegenerate={handleRegenerateInsight}
             />
           ) : (
-            <div className="h-full flex items-center justify-center text-sm text-slate-500">
-              Màn hình Overview & AI Insight chuyên sâu sẽ tự động hiển thị tại đây ngay khi trận đấu kết thúc.
+            <div className="h-full flex flex-col items-center justify-center text-center px-4">
+              <div className="hex-panel-gold px-8 py-6 max-w-md">
+                <Trophy className="w-8 h-8 text-[#C89B3C] mx-auto mb-2" />
+                <p className="font-lol-display text-sm font-bold uppercase tracking-wider text-[#F0E6D2]">
+                  Chờ kết thúc trận đấu
+                </p>
+                <p className="text-xs text-[#A09B8C] mt-1">
+                  Màn hình Overview & AI Insight chuyên sâu sẽ tự động hiển thị tại đây ngay khi trận đấu kết thúc.
+                </p>
+              </div>
             </div>
           )}
         </main>

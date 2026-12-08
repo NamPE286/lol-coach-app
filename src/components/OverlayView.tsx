@@ -76,27 +76,27 @@ export const OverlayView: React.FC = () => {
     switch (priority) {
       case "danger":
         return {
-          wrap: "border-rose-500/80 bg-[#1a0b12]/90 shadow-rose-950/60",
-          badge: "bg-rose-500/25 text-rose-200 border-rose-400/50",
-          icon: <Flame className="w-4 h-4 text-rose-400 shrink-0" />,
+          wrap: "border-[#D13639] border-l-[3px] border-l-[#D13639] bg-[#160609]/92 shadow-[0_8px_24px_rgba(209,54,57,0.28)]",
+          badge: "bg-[#3B1016] text-[#FFD0D2] border-[#D13639]",
+          icon: <Flame className="w-4 h-4 text-[#D13639] shrink-0" />,
         };
       case "opportunity":
         return {
-          wrap: "border-emerald-500/80 bg-[#091c18]/90 shadow-emerald-950/60",
-          badge: "bg-emerald-500/25 text-emerald-200 border-emerald-400/50",
-          icon: <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />,
+          wrap: "border-[#0AC8B9] border-l-[3px] border-l-[#0AC8B9] bg-[#04141D]/92 shadow-[0_8px_24px_rgba(10,200,185,0.25)]",
+          badge: "bg-[#07262B] text-[#CDFAFA] border-[#0AC8B9]",
+          icon: <Sparkles className="w-4 h-4 text-[#0AC8B9] shrink-0" />,
         };
       case "warn":
         return {
-          wrap: "border-amber-400/80 bg-[#1c1608]/90 shadow-amber-950/60",
-          badge: "bg-amber-500/25 text-amber-200 border-amber-400/50",
-          icon: <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />,
+          wrap: "border-[#C89B3C] border-l-[3px] border-l-[#C89B3C] bg-[#120E04]/92 shadow-[0_8px_24px_rgba(200,155,60,0.22)]",
+          badge: "bg-[#2A1F0B] text-[#F0E6D2] border-[#C89B3C]",
+          icon: <AlertTriangle className="w-4 h-4 text-[#C89B3C] shrink-0" />,
         };
       default:
         return {
-          wrap: "border-cyan-500/60 bg-[#0a1424]/88 shadow-slate-950/60",
-          badge: "bg-cyan-500/20 text-cyan-200 border-cyan-400/40",
-          icon: <Info className="w-4 h-4 text-cyan-400 shrink-0" />,
+          wrap: "border-[#785A28] border-l-[3px] border-l-[#C8AA6E] bg-[#010A13]/90 shadow-[0_8px_24px_rgba(0,0,0,0.65)]",
+          badge: "bg-[#091428] text-[#C8AA6E] border-[#785A28]",
+          icon: <Info className="w-4 h-4 text-[#C8AA6E] shrink-0" />,
         };
     }
   };
@@ -109,30 +109,30 @@ export const OverlayView: React.FC = () => {
       {tabStatus === "waiting" && (
         <div
           data-tauri-drag-region
-          className="inline-flex items-center gap-2 self-start px-3 py-1 rounded-full bg-amber-500/90 text-[#0a0e17] font-bold text-xs shadow-lg animate-pulse"
+          className="inline-flex items-center gap-2 self-start px-3 py-1 rounded-[2px] bg-[#010A13]/95 border border-[#C89B3C] text-[#F0E6D2] font-lol-display font-bold tracking-wider uppercase text-xs shadow-[0_0_14px_rgba(200,155,60,0.45)] animate-pulse"
         >
-          <Keyboard className="w-3.5 h-3.5" /> BẤM TAB GIÙM COACH (5s)
+          <Keyboard className="w-3.5 h-3.5 text-[#C89B3C]" /> BẤM TAB GIÙM COACH (5s)
         </div>
       )}
 
       {visible && activeStrat && (
         <div
           data-tauri-drag-region
-          className={`rounded-xl border px-3.5 py-2.5 shadow-xl backdrop-blur-md transition-opacity duration-300 ${
+          className={`rounded-[2px] border px-3.5 py-2.5 backdrop-blur-md transition-opacity duration-300 ${
             styleFor(activeStrat.priority).wrap
           }`}
         >
           <div className="flex items-center justify-between gap-2 mb-1">
             <div className="flex items-center gap-1.5">
               {styleFor(activeStrat.priority).icon}
-              <span className="px-1 py-0.2 rounded bg-black/40 font-mono text-[10px] font-bold text-slate-200">
+              <span className="px-1.5 py-0.2 rounded-[2px] bg-[#010A13] border border-[#785A28] font-mono text-[10px] font-bold text-[#F0E6D2]">
                 {activeStrat.shortId || "G"} · ★{activeStrat.importance || 2}
               </span>
-              <span className="font-mono text-[11px] font-bold text-[#c8aa6e]">
+              <span className="font-mono text-[11px] font-bold text-[#C89B3C]">
                 {activeStrat.gameTime}
               </span>
               <span
-                className={`px-1.5 py-0.2 rounded text-[10px] font-bold uppercase border ${
+                className={`px-1.5 py-0.2 rounded-[2px] text-[10px] font-bold uppercase border ${
                   styleFor(activeStrat.priority).badge
                 }`}
               >
@@ -140,13 +140,13 @@ export const OverlayView: React.FC = () => {
               </span>
             </div>
             {activeStrat.isMacro && (
-              <span className="text-[10px] font-mono text-cyan-300 uppercase">
+              <span className="text-[10px] font-mono text-[#0AC8B9] uppercase tracking-wider">
                 MÀN HÌNH 2
               </span>
             )}
           </div>
 
-          <p className="text-[13px] font-semibold text-white leading-snug line-clamp-3">
+          <p className="text-[13px] font-semibold text-[#F0E6D2] leading-snug line-clamp-3">
             {activeStrat.chat}
           </p>
 

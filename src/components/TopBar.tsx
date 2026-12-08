@@ -53,133 +53,143 @@ export const TopBar: React.FC<TopBarProps> = ({
     switch (status.phase) {
       case "in_game":
         return {
-          label: `IN GAME ${gameMode ? `· ${gameMode}` : ""}`,
-          cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40",
+          label: `TRONG TRẬN ${gameMode ? `· ${gameMode}` : ""}`,
+          cls: "bg-[#0AC8B9]/15 text-[#CDFAFA] border-[#0AC8B9]/60",
         };
       case "waiting":
         return {
-          label: "WAITING FOR MATCH",
-          cls: "bg-amber-500/15 text-amber-300 border-amber-500/40",
+          label: "ĐANG CHỜ TRẬN ĐẤU",
+          cls: "bg-[#C89B3C]/15 text-[#F0E6D2] border-[#C89B3C]/60",
         };
       case "ended":
         return {
-          label: "MATCH ENDED",
-          cls: "bg-sky-500/15 text-sky-300 border-sky-500/40",
+          label: "TRẬN ĐÃ KẾT THÚC",
+          cls: "bg-[#1E2328] text-[#C8AA6E] border-[#785A28]",
         };
       default:
         return {
-          label: "IDLE",
-          cls: "bg-slate-700/40 text-slate-300 border-slate-600/50",
+          label: "SẴN SÀNG",
+          cls: "bg-[#1E2328]/80 text-[#A09B8C] border-[#463714]",
         };
     }
   })();
 
   return (
-    <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-[#0f1623] border-b border-[#25314d]">
+    <header className="relative flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-gradient-to-b from-[#0A162A] to-[#050C17] border-b border-[#785A28]/70 shadow-[0_4px_20px_rgba(0,0,0,0.65)]">
+      {/* Subtle Hextech gold top hairline */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-[#C89B3C]/70 to-transparent" />
+
       <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#c8aa6e] to-[#785a28] flex items-center justify-center text-[#0a0e17] font-black text-sm shadow">
-            LC
+        {/* Ornate LoL Crest + Title */}
+        <div className="flex items-center gap-3">
+          <div className="relative w-9 h-9 flex items-center justify-center">
+            <div className="w-7 h-7 rotate-45 rounded-[2px] bg-gradient-to-br from-[#C8AA6E] via-[#C89B3C] to-[#785A28] border border-[#F0E6D2]/80 shadow-[0_0_12px_rgba(200,155,60,0.35)] flex items-center justify-center">
+              <span className="-rotate-45 font-lol-display font-extrabold text-xs text-[#010A13] tracking-tight">
+                LC
+              </span>
+            </div>
           </div>
           <div>
-            <h1 className="text-sm font-bold tracking-wide text-[#f0e6d2] leading-none">
-              LOL COACH
+            <h1 className="font-lol-display text-base font-bold tracking-[0.12em] text-[#F0E6D2] leading-none uppercase">
+              LoL Coach
             </h1>
-            <p className="text-[11px] text-slate-400">
-              Antigravity Headless · Live Tactical Assistant
+            <p className="text-[10px] text-[#C8AA6E] tracking-widest uppercase mt-0.5">
+              Hextech Live Tactician
             </p>
           </div>
         </div>
 
+        <div className="h-6 w-[1px] bg-[#463714] mx-0.5 hidden sm:block" />
+
         <span
-          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${phaseBadge.cls}`}
+          className={`px-2.5 py-1 rounded-[2px] text-[10px] font-bold tracking-wider uppercase border ${phaseBadge.cls}`}
         >
           {phaseBadge.label}
         </span>
 
         {gameTime && (
-          <span className="px-2.5 py-1 rounded-md bg-[#161f33] border border-[#25314d] font-mono text-xs font-bold text-[#c8aa6e]">
+          <span className="px-2.5 py-1 rounded-[2px] bg-[#010A13] border border-[#785A28] font-mono text-xs font-bold text-[#C8AA6E] shadow-inner">
             {gameTime}
           </span>
         )}
 
-        <div className="hidden md:flex items-center gap-2 text-[11px] text-slate-400">
+        <div className="hidden md:flex items-center gap-2 text-[11px]">
           {status.agyBusy && (
-            <span className="flex items-center gap-1 text-cyan-300 animate-pulse">
+            <span className="flex items-center gap-1 text-[#0AC8B9] animate-pulse font-medium">
               <Activity className="w-3.5 h-3.5" /> Strat LLM
             </span>
           )}
           {status.visionBusy && (
-            <span className="flex items-center gap-1 text-violet-300 animate-pulse">
-              <Eye className="w-3.5 h-3.5" /> Vision
+            <span className="flex items-center gap-1 text-[#C8AA6E] animate-pulse font-medium">
+              <Eye className="w-3.5 h-3.5" /> Minimap
             </span>
           )}
           {status.tabStatus === "waiting" && (
-            <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/50 animate-pulse font-semibold">
-              WAITING TAB KEY...
+            <span className="px-2 py-0.5 rounded-[2px] bg-[#C89B3C]/20 text-[#F0E6D2] border border-[#C89B3C] animate-pulse font-bold text-[10px] tracking-wide uppercase">
+              CHỜ BẤM TAB...
             </span>
           )}
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         {!status.running ? (
           <button
             onClick={onStart}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition"
+            className="hex-btn-play flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold uppercase"
           >
-            <Play className="w-3.5 h-3.5" /> Start Coach
+            <Play className="w-3.5 h-3.5 fill-current" /> BẮT ĐẦU COACH
           </button>
         ) : (
           <button
             onClick={onStop}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-semibold transition"
+            className="hex-btn-stop flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold uppercase"
           >
-            <Square className="w-3.5 h-3.5" /> Stop
+            <Square className="w-3.5 h-3.5 fill-current" /> DỪNG
           </button>
         )}
 
         <button
           onClick={onRequestTab}
           disabled={!status.running}
-          title="Ask player for TAB scoreboard capture"
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#161f33] hover:bg-[#1e2a45] disabled:opacity-40 border border-[#25314d] text-xs font-medium text-slate-200 transition"
+          title="Yêu cầu chụp bảng điểm TAB (5 giây)"
+          className="hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
         >
-          <Monitor className="w-3.5 h-3.5 text-amber-300" /> Ask TAB
+          <Monitor className="w-3.5 h-3.5 text-[#C89B3C]" /> Xin TAB
         </button>
 
         <button
           onClick={onTriggerStrat}
           disabled={!status.running}
-          title="Force immediate strategy call"
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#161f33] hover:bg-[#1e2a45] disabled:opacity-40 border border-[#25314d] text-xs font-medium text-slate-200 transition"
+          title="Gọi chiến thuật ngay lập tức"
+          className="hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
         >
-          <Zap className="w-3.5 h-3.5 text-cyan-300" /> Strat Now
+          <Zap className="w-3.5 h-3.5 text-[#0AC8B9]" /> Strat Ngay
         </button>
 
         <button
           onClick={onToggleOverlayVisible}
-          title="Toggle In-Game Transparent Overlay"
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition ${
+          title="Bật / tắt Overlay trong game"
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border text-xs font-medium transition ${
             overlayVisible
-              ? "bg-[#c8aa6e]/20 border-[#c8aa6e]/60 text-[#f0e6d2]"
-              : "bg-[#161f33] hover:bg-[#1e2a45] border-[#25314d] text-slate-300"
+              ? "bg-[#C89B3C]/20 border-[#C89B3C] text-[#F0E6D2] shadow-[0_0_8px_rgba(200,155,60,0.25)]"
+              : "hex-btn text-[#A09B8C]"
           }`}
         >
-          <Layers className="w-3.5 h-3.5 text-[#c8aa6e]" /> Overlay
+          <Layers className="w-3.5 h-3.5 text-[#C8AA6E]" /> Overlay
         </button>
 
         <button
           onClick={onToggleOverlayLocked}
           title={
             overlayLocked
-              ? "Overlay Locked (Click-Through). Click to Unlock & Drag."
-              : "Overlay Unlocked (Draggable). Click to Lock Click-Through."
+              ? "Overlay đang khóa (xuyên chuột). Bấm để mở khóa và kéo vị trí."
+              : "Overlay đang mở khóa kéo thả. Bấm để khóa lại."
           }
-          className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium transition ${
+          className={`flex items-center gap-1 px-2 py-1.5 rounded-[2px] border text-xs font-medium transition ${
             overlayLocked
-              ? "bg-[#161f33] hover:bg-[#1e2a45] border-[#25314d] text-slate-300"
-              : "bg-amber-500/20 border-amber-400/60 text-amber-200"
+              ? "hex-btn text-[#A09B8C]"
+              : "bg-[#C89B3C]/25 border-[#C89B3C] text-[#F0E6D2]"
           }`}
         >
           {overlayLocked ? (
@@ -193,7 +203,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           value={ttsProvider || "edge_vi_male"}
           onChange={(e) => onChangeTtsProvider(e.target.value)}
           title="Đổi giọng đọc TTS"
-          className="px-2 py-1.5 rounded-lg bg-[#161f33] hover:bg-[#1e2a45] border border-[#25314d] text-xs font-medium text-slate-200 focus:outline-none focus:border-[#c8aa6e] cursor-pointer"
+          className="hex-select px-2 py-1.5 text-xs font-medium cursor-pointer"
         >
           {TTS_VOICE_OPTIONS.map((v) => (
             <option key={v.id} value={v.id}>
@@ -205,15 +215,15 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           onClick={onTestTts}
           title="Nghe thử giọng TTS hiện tại"
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#161f33] hover:bg-[#1e2a45] border border-[#25314d] text-xs font-medium text-slate-200 transition"
+          className="hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
         >
-          <Volume2 className="w-3.5 h-3.5 text-emerald-300" /> TTS
+          <Volume2 className="w-3.5 h-3.5 text-[#0AC8B9]" /> TTS
         </button>
 
         <button
           onClick={onOpenSettings}
-          title="Settings"
-          className="p-1.5 rounded-lg bg-[#161f33] hover:bg-[#1e2a45] border border-[#25314d] text-slate-300 transition"
+          title="Cài đặt"
+          className="hex-btn p-1.5 text-[#C8AA6E]"
         >
           <Settings className="w-4 h-4" />
         </button>

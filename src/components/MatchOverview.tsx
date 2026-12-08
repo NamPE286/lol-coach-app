@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type { MatchSummary, PlayerSnapshot } from "../types";
 import { ItemIcon, ItemIconRow } from "./ItemIcon";
+import { ChampionAvatar } from "./ChampionAvatar";
 import { useDDragon } from "../utils/ddragon";
 
 interface MatchOverviewProps {
@@ -27,16 +28,18 @@ const MiniScoreboardColumn: React.FC<{
   title: string;
   players: PlayerSnapshot[];
   accent: string;
-  headerBg: string;
-}> = ({ title, players, accent, headerBg }) => (
-  <div className="rounded-xl bg-[#111827] border border-[#25314d] p-3.5">
+  headerCls: string;
+}> = ({ title, players, accent, headerCls }) => (
+  <div className="hex-panel p-3.5">
     <div
-      className={`flex items-center justify-between px-3 py-1.5 rounded-lg mb-2.5 ${headerBg}`}
+      className={`flex items-center justify-between px-3 py-1.5 rounded-[2px] mb-2.5 ${headerCls}`}
     >
-      <span className={`text-xs font-bold uppercase tracking-wide ${accent}`}>
+      <span
+        className={`font-lol-display text-xs font-bold uppercase tracking-wider ${accent}`}
+      >
         {title}
       </span>
-      <span className="text-[11px] font-mono text-slate-300">
+      <span className="text-[11px] font-mono text-[#F0E6D2]">
         {players.length} tướng
       </span>
     </div>
@@ -44,26 +47,40 @@ const MiniScoreboardColumn: React.FC<{
       {players.map((p, idx) => (
         <div
           key={`${p.displayLabel}-${idx}`}
-          className={`rounded-lg px-3 py-2 border text-xs ${
+          className={`rounded-[2px] px-3 py-2 border text-xs ${
             p.isMe
-              ? "bg-[#1a243b] border-[#c8aa6e]/60"
-              : "bg-[#161f33]/75 border-[#25314d]"
+              ? "bg-gradient-to-r from-[#1E1A10]/90 to-[#091428] border-[#C89B3C]"
+              : "hex-card"
           }`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="font-bold text-[#f0e6d2] truncate">
-                {p.displayLabel}
-              </span>
-              <span className="px-1.5 py-0.2 rounded bg-[#0a0e17] border border-[#25314d] font-mono text-[10px] text-[#c8aa6e]">
-                Lv{p.level} {p.position ? `· ${p.position}` : ""}
-              </span>
+          <div className="flex items-start gap-2.5">
+            <ChampionAvatar
+              champion={p.champion}
+              level={p.level}
+              isMe={p.isMe}
+              isAlly={p.isAlly}
+              size="sm"
+            />
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-bold text-[#F0E6D2] truncate">
+                    {p.displayLabel}
+                  </span>
+                  {p.position && (
+                    <span className="px-1.5 py-0.2 rounded-[2px] bg-[#010A13] border border-[#785A28] font-mono text-[10px] text-[#C8AA6E]">
+                      {p.position}
+                    </span>
+                  )}
+                </div>
+                <span className="font-mono text-xs text-[#F0E6D2] font-semibold shrink-0">
+                  {p.kills}/{p.deaths}/{p.assists} ·{" "}
+                  <span className="text-[#C8AA6E]">{p.cs} CS</span>
+                </span>
+              </div>
+              <ItemIconRow items={p.items} size="sm" slots={6} />
             </div>
-            <span className="font-mono text-xs text-slate-200 font-semibold shrink-0">
-              {p.kills}/{p.deaths}/{p.assists} · {p.cs} CS
-            </span>
           </div>
-          <ItemIconRow items={p.items} size="sm" />
         </div>
       ))}
     </div>
@@ -85,12 +102,12 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
   const gradeBadgeCls = (() => {
     const g = (insight?.grade || "").toUpperCase();
     if (g.startsWith("S"))
-      return "from-amber-400 to-yellow-600 text-[#0a0e17] border-amber-300";
+      return "from-[#F0E6D2] via-[#C89B3C] to-[#785A28] text-[#010A13] border-[#F0E6D2]";
     if (g.startsWith("A"))
-      return "from-emerald-400 to-teal-600 text-[#0a0e17] border-emerald-300";
+      return "from-[#CDFAFA] via-[#0AC8B9] to-[#066B63] text-[#010A13] border-[#CDFAFA]";
     if (g.startsWith("B"))
-      return "from-sky-400 to-blue-600 text-white border-sky-300";
-    return "from-slate-500 to-slate-700 text-white border-slate-400";
+      return "from-[#7DD3FC] via-[#0284C7] to-[#0C4A6E] text-white border-[#7DD3FC]";
+    return "from-[#463714] to-[#1E2328] text-[#F0E6D2] border-[#785A28]";
   })();
 
   const sortedGoals = [...summary.goals].sort((a, b) => {
@@ -107,44 +124,57 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto space-y-4 pb-6">
-      {/* 1. Match Overview Hero Card */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#131c2e] via-[#111827] to-[#0f1623] border border-[#c8aa6e]/50 p-5 shadow-xl">
+      {/* 1. Post-Game Lobby Hero Banner */}
+      <section className="hex-panel-gold p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-4">
-            {insight?.grade ? (
-              <div
-                className={`w-14 h-14 rounded-2xl bg-gradient-to-br border-2 flex flex-col items-center justify-center shadow-lg shrink-0 ${gradeBadgeCls}`}
-              >
-                <span className="text-[9px] font-bold uppercase tracking-wider opacity-80">
-                  GRADE
-                </span>
-                <span className="text-xl font-black leading-none">
-                  {insight.grade}
-                </span>
-              </div>
-            ) : (
-              <div className="w-14 h-14 rounded-2xl bg-[#161f33] border border-[#c8aa6e]/40 flex items-center justify-center shrink-0">
-                <Trophy className="w-7 h-7 text-[#c8aa6e]" />
-              </div>
-            )}
+            <div className="relative flex items-center gap-3 shrink-0">
+              {insight?.grade ? (
+                <div className="relative w-14 h-14 flex items-center justify-center">
+                  <div
+                    className={`w-11 h-11 rotate-45 rounded-[2px] bg-gradient-to-br border-2 flex items-center justify-center shadow-[0_0_16px_rgba(200,155,60,0.45)] ${gradeBadgeCls}`}
+                  >
+                    <div className="-rotate-45 text-center leading-none">
+                      <div className="text-[8px] font-bold uppercase opacity-75">
+                        HẠNG
+                      </div>
+                      <div className="font-lol-display text-xl font-extrabold">
+                        {insight.grade}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="w-12 h-12 rotate-45 rounded-[2px] bg-[#010A13] border border-[#C89B3C] flex items-center justify-center">
+                  <Trophy className="-rotate-45 w-6 h-6 text-[#C89B3C]" />
+                </div>
+              )}
+
+              <ChampionAvatar
+                champion={summary.champion}
+                isMe
+                isAlly
+                size="lg"
+              />
+            </div>
 
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-extrabold text-[#f0e6d2]">
+                <h2 className="font-lol-display text-xl font-bold text-[#F0E6D2] tracking-wide">
                   {summary.champion} ({summary.inGameName})
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#161f33] text-[#c8aa6e] border border-[#c8aa6e]/40">
+                <span className="px-2.5 py-0.5 rounded-[2px] text-[10px] font-bold uppercase tracking-wider bg-[#010A13] text-[#C8AA6E] border border-[#785A28]">
                   {summary.gameMode || "MATCH"} · {summary.duration}
                 </span>
               </div>
 
               {insight?.headline ? (
-                <p className="mt-1 text-sm font-medium text-cyan-100">
+                <p className="mt-1 text-sm font-medium text-[#CDFAFA]">
                   {insight.headline}
                 </p>
               ) : (
-                <p className="mt-1 text-xs text-slate-400">
-                  Tổng quan trận đấu & phân tích chiến thuật tự động
+                <p className="mt-1 text-xs text-[#A09B8C]">
+                  Tổng quan trận đấu & phân tích chiến thuật hậu trận
                 </p>
               )}
 
@@ -152,6 +182,7 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                 <ItemIconRow
                   items={summary.myItems}
                   size="md"
+                  slots={6}
                   showNames
                   emptyText="Không có trang bị cuối trận"
                 />
@@ -161,8 +192,8 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
 
           <div className="flex flex-col items-end gap-2">
             <div className="flex items-center gap-2">
-              <span className="px-2.5 py-1 rounded-lg bg-[#0a0e17] border border-[#25314d] text-[11px] font-mono text-slate-300">
-                Model: <strong className="text-[#c8aa6e]">{summary.insightModel}</strong>
+              <span className="px-2.5 py-1 rounded-[2px] bg-[#010A13] border border-[#785A28] text-[11px] font-mono text-[#A09B8C]">
+                Model: <strong className="text-[#C8AA6E]">{summary.insightModel}</strong>
                 {summary.insightLatencyMs
                   ? ` · ${(summary.insightLatencyMs / 1000).toFixed(1)}s`
                   : ""}
@@ -170,7 +201,7 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
               <button
                 onClick={onRegenerate}
                 disabled={summary.insightStatus === "generating"}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#c8aa6e] hover:bg-[#d9bc82] disabled:opacity-50 text-[#0a0e17] text-xs font-bold transition"
+                className="hex-btn-gold flex items-center gap-1.5 px-3.5 py-1.5 text-xs uppercase tracking-wider"
               >
                 {summary.insightStatus === "generating" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -180,76 +211,86 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                 Phân tích lại
               </button>
             </div>
-            <span className="text-[11px] text-slate-500 font-mono">
+            <span className="text-[11px] text-[#A09B8C] font-mono">
               Tạo lúc {summary.generatedAt}
             </span>
           </div>
         </div>
 
-        {/* Stat KPIs */}
+        {/* Stat KPI Plaques */}
         <div className="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-          <div className="rounded-xl bg-[#0a0e17]/80 border border-[#25314d] p-3">
-            <div className="text-[11px] text-slate-400">KDA</div>
-            <div className="mt-0.5 text-base font-bold font-mono text-white">
+          <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
+              KDA
+            </div>
+            <div className="mt-0.5 text-base font-bold font-mono text-[#F0E6D2]">
               {summary.kda}
             </div>
           </div>
-          <div className="rounded-xl bg-[#0a0e17]/80 border border-[#25314d] p-3">
-            <div className="text-[11px] text-slate-400">Farm (CS)</div>
-            <div className="mt-0.5 text-base font-bold font-mono text-white">
+          <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
+              Chỉ số lính (CS)
+            </div>
+            <div className="mt-0.5 text-base font-bold font-mono text-[#F0E6D2]">
               {summary.cs}{" "}
-              <span className="text-xs text-cyan-300">
+              <span className="text-xs text-[#0AC8B9]">
                 ({summary.csPerMin}/p)
               </span>
             </div>
           </div>
-          <div className="rounded-xl bg-[#0a0e17]/80 border border-[#25314d] p-3">
-            <div className="text-[11px] text-slate-400">Tham gia hạ gục</div>
-            <div className="mt-0.5 text-base font-bold font-mono text-emerald-300">
+          <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
+              Tham gia hạ gục
+            </div>
+            <div className="mt-0.5 text-base font-bold font-mono text-[#2ED88B]">
               {summary.killParticipationPct}%
             </div>
           </div>
-          <div className="rounded-xl bg-[#0a0e17]/80 border border-[#25314d] p-3">
-            <div className="text-[11px] text-slate-400">Vàng dư cuối trận</div>
-            <div className="mt-0.5 text-base font-bold font-mono text-amber-300">
+          <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
+              Vàng dư cuối trận
+            </div>
+            <div className="mt-0.5 text-base font-bold font-mono text-[#C89B3C]">
               {summary.finalGold}g
             </div>
           </div>
-          <div className="rounded-xl bg-[#0a0e17]/80 border border-[#25314d] p-3">
-            <div className="text-[11px] text-slate-400">Mục tiêu Coach</div>
-            <div className="mt-0.5 text-base font-bold font-mono text-[#f0e6d2]">
+          <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
+              Mục tiêu Coach
+            </div>
+            <div className="mt-0.5 text-base font-bold font-mono text-[#F0E6D2]">
               {summary.goalsCompleted}/{totalGoals}{" "}
-              <span className="text-xs text-slate-400">làm được</span>
+              <span className="text-xs text-[#A09B8C]">làm được</span>
             </div>
           </div>
         </div>
       </section>
 
       {/* 2. Medium-High Model AI Deep Insight Panel */}
-      <section className="rounded-2xl bg-[#111827] border border-[#25314d] p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold uppercase tracking-wide text-[#f0e6d2] flex items-center gap-2">
-            <Brain className="w-4 h-4 text-cyan-400" /> AI Post-Match Insight
+      <section className="hex-panel p-5 space-y-4">
+        <div className="flex items-center justify-between pb-2 border-b border-[#463714]/80">
+          <h3 className="font-lol-display text-sm font-bold uppercase tracking-[0.1em] text-[#C8AA6E] flex items-center gap-2">
+            <Brain className="w-4 h-4 text-[#0AC8B9]" /> Phân tích chuyên sâu (AI Insight)
           </h3>
           {summary.insightStatus === "ready" && (
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40">
+            <span className="px-2.5 py-0.5 rounded-[2px] text-[10px] font-bold uppercase tracking-wider bg-[#07262B] text-[#CDFAFA] border border-[#0AC8B9]/60">
               Hoàn tất
             </span>
           )}
         </div>
 
         {summary.insightStatus === "generating" && (
-          <div className="rounded-xl bg-[#0a0e17] border border-cyan-500/30 p-6 flex items-center gap-4">
-            <Loader2 className="w-7 h-7 text-cyan-400 animate-spin shrink-0" />
+          <div className="rounded-[2px] bg-[#010A13] border border-[#0AC8B9]/50 p-6 flex items-center gap-4">
+            <Loader2 className="w-7 h-7 text-[#0AC8B9] animate-spin shrink-0" />
             <div>
-              <p className="text-sm font-semibold text-cyan-200">
-                Đang phân tích toàn bộ dữ liệu trận & diễn biến bằng{" "}
-                <span className="font-mono text-[#c8aa6e]">
+              <p className="text-sm font-semibold text-[#CDFAFA]">
+                Đang tổng hợp toàn bộ dữ liệu trận & diễn biến bằng{" "}
+                <span className="font-mono text-[#C89B3C]">
                   {summary.insightModel}
                 </span>
                 ...
               </p>
-              <p className="text-xs text-slate-400 mt-1">
+              <p className="text-xs text-[#A09B8C] mt-1">
                 Bao gồm bảng điểm 10 người, mốc farm/vàng từng phút, rồng/baron/trụ,
                 sự kiện trận đấu, vision minimap/TAB và lịch sử mục tiêu.
               </p>
@@ -258,13 +299,13 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
         )}
 
         {summary.insightStatus === "error" && (
-          <div className="rounded-xl bg-rose-950/40 border border-rose-500/50 p-4 flex items-center justify-between gap-3 text-xs text-rose-200">
+          <div className="rounded-[2px] bg-[#3B1016]/80 border border-[#D13639] p-4 flex items-center justify-between gap-3 text-xs text-[#FFD0D2]">
             <span>
               Không tạo được AI Insight: {summary.insightError || "Unknown error"}
             </span>
             <button
               onClick={onRegenerate}
-              className="px-3 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/50 font-semibold shrink-0"
+              className="hex-btn-stop px-3 py-1 font-semibold shrink-0"
             >
               Thử lại
             </button>
@@ -279,17 +320,17 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                 {insight.phases.map((p, idx) => (
                   <div
                     key={`${p.phase}-${idx}`}
-                    className="rounded-xl bg-[#161f33]/80 border border-[#25314d] p-3.5"
+                    className="hex-card p-3.5"
                   >
                     <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="text-xs font-bold text-[#c8aa6e]">
+                      <span className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C89B3C]">
                         {p.phase}
                       </span>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#0a0e17] border border-[#25314d] text-slate-200">
+                      <span className="px-2 py-0.5 rounded-[2px] text-[10px] font-bold bg-[#010A13] border border-[#785A28] text-[#F0E6D2]">
                         {p.rating}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-200 leading-relaxed">
+                    <p className="text-xs text-[#E4DBC8] leading-relaxed">
                       {p.summary}
                     </p>
                   </div>
@@ -299,11 +340,11 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
 
             {/* Strengths & Mistakes */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="rounded-xl bg-emerald-950/20 border border-emerald-500/35 p-4">
-                <h4 className="text-xs font-bold uppercase text-emerald-300 flex items-center gap-1.5 mb-2">
+              <div className="rounded-[2px] bg-[#071D17]/75 border border-[#1E6E52] border-l-2 border-l-[#2ED88B] p-4">
+                <h4 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#6EE7B7] flex items-center gap-1.5 mb-2">
                   <Sparkles className="w-3.5 h-3.5" /> Điểm làm tốt
                 </h4>
-                <ul className="space-y-1.5 text-xs text-slate-200 list-disc pl-4">
+                <ul className="space-y-1.5 text-xs text-[#F0E6D2] list-disc pl-4">
                   {insight.strengths.map((s, i) => (
                     <li key={i} className="leading-relaxed">
                       {s}
@@ -312,11 +353,11 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                 </ul>
               </div>
 
-              <div className="rounded-xl bg-rose-950/20 border border-rose-500/35 p-4">
-                <h4 className="text-xs font-bold uppercase text-rose-300 flex items-center gap-1.5 mb-2">
+              <div className="rounded-[2px] bg-[#1D090E]/75 border border-[#6E1E26] border-l-2 border-l-[#D13639] p-4">
+                <h4 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#FFD0D2] flex items-center gap-1.5 mb-2">
                   <ShieldAlert className="w-3.5 h-3.5" /> Sai lầm & Bước ngoặt
                 </h4>
-                <ul className="space-y-1.5 text-xs text-slate-200 list-disc pl-4">
+                <ul className="space-y-1.5 text-xs text-[#F0E6D2] list-disc pl-4">
                   {insight.mistakes.map((m, i) => (
                     <li key={i} className="leading-relaxed">
                       {m}
@@ -329,26 +370,26 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
             {/* Goal Execution & Itemization */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {insight.goalExecution && (
-                <div className="rounded-xl bg-[#161f33]/70 border border-[#25314d] p-4">
-                  <h4 className="text-xs font-bold uppercase text-amber-300 flex items-center gap-1.5 mb-1.5">
+                <div className="hex-card p-4">
+                  <h4 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C89B3C] flex items-center gap-1.5 mb-1.5">
                     <Target className="w-3.5 h-3.5" /> Đánh giá thực hiện mục tiêu
                   </h4>
-                  <p className="text-xs text-slate-200 leading-relaxed">
+                  <p className="text-xs text-[#E4DBC8] leading-relaxed">
                     {insight.goalExecution}
                   </p>
                 </div>
               )}
 
               {insight.itemizationReview && (
-                <div className="rounded-xl bg-[#161f33]/70 border border-[#25314d] p-4">
-                  <h4 className="text-xs font-bold uppercase text-[#c8aa6e] flex items-center gap-1.5 mb-1.5">
+                <div className="hex-card p-4">
+                  <h4 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C8AA6E] flex items-center gap-1.5 mb-1.5">
                     <Award className="w-3.5 h-3.5" /> Đánh giá lên đồ
                   </h4>
-                  <p className="text-xs text-slate-200 leading-relaxed">
+                  <p className="text-xs text-[#E4DBC8] leading-relaxed">
                     {insight.itemizationReview}
                   </p>
                   {reviewItems.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
                       {reviewItems.map((it) => (
                         <ItemIcon
                           key={it.id}
@@ -365,17 +406,17 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
 
             {/* Next Game Plan */}
             {insight.nextGamePlan.length > 0 && (
-              <div className="rounded-xl bg-cyan-950/25 border border-cyan-500/40 p-4">
-                <h4 className="text-xs font-bold uppercase text-cyan-300 flex items-center gap-1.5 mb-2">
-                  <TrendingUp className="w-3.5 h-3.5" /> Kế hoạch ưu tiên cho trận sau
+              <div className="rounded-[2px] bg-[#071C28]/80 border border-[#0AC8B9]/55 p-4">
+                <h4 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#CDFAFA] flex items-center gap-1.5 mb-2.5">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#0AC8B9]" /> Kế hoạch ưu tiên cho trận sau
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                   {insight.nextGamePlan.map((step, i) => (
                     <div
                       key={i}
-                      className="rounded-lg bg-[#0a0e17]/80 border border-cyan-500/25 p-2.5 text-xs text-slate-100"
+                      className="rounded-[2px] bg-[#010A13]/90 border border-[#785A28]/70 p-2.5 text-xs text-[#F0E6D2]"
                     >
-                      <span className="font-mono font-bold text-cyan-300 mr-1.5">
+                      <span className="font-mono font-bold text-[#0AC8B9] mr-1.5">
                         #{i + 1}
                       </span>
                       {step}
@@ -387,7 +428,7 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
           </div>
         ) : (
           summary.markdown && (
-            <div className="rounded-xl bg-[#161f33]/60 border border-[#25314d] p-4 text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
+            <div className="hex-card p-4 text-sm text-[#F0E6D2] whitespace-pre-wrap leading-relaxed">
               {summary.markdown}
             </div>
           )
@@ -396,19 +437,19 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
 
       {/* 3. Tactical Goals Scorecard */}
       {summary.goals.length > 0 && (
-        <section className="rounded-2xl bg-[#111827] border border-[#25314d] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-[#f0e6d2] flex items-center gap-2">
-              <Target className="w-4 h-4 text-[#c8aa6e]" /> Tổng hợp mục tiêu chiến thuật
+        <section className="hex-panel p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-[#463714]/80">
+            <h3 className="font-lol-display text-sm font-bold uppercase tracking-[0.09em] text-[#C8AA6E] flex items-center gap-2">
+              <Target className="w-4 h-4 text-[#C89B3C]" /> Tổng hợp mục tiêu chiến thuật
             </h3>
             <div className="flex items-center gap-2 text-xs font-mono">
-              <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+              <span className="px-2 py-0.5 rounded-[2px] bg-[#0E3629] text-[#6EE7B7] border border-[#2ED88B]/50">
                 Làm được: {summary.goalsCompleted}
               </span>
-              <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+              <span className="px-2 py-0.5 rounded-[2px] bg-[#3B1016] text-[#FFD0D2] border border-[#D13639]/50">
                 Không đạt: {summary.goalsFailed}
               </span>
-              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+              <span className="px-2 py-0.5 rounded-[2px] bg-[#2A1F0B] text-[#F0E6D2] border border-[#C89B3C]/50">
                 Chưa làm: {summary.goalsPending}
               </span>
             </div>
@@ -418,27 +459,27 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
             {sortedGoals.map((g) => (
               <div
                 key={g.id}
-                className="rounded-lg bg-[#161f33]/75 border border-[#25314d] px-3 py-2 text-xs flex items-start justify-between gap-2"
+                className="hex-card px-3 py-2 text-xs flex items-start justify-between gap-2"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 mb-0.5">
-                    <span className="font-mono text-[10px] font-bold text-[#c8aa6e]">
+                    <span className="font-mono text-[10px] font-bold text-[#C89B3C]">
                       {g.shortId} · {g.gameTime} · ★{g.importance}
                     </span>
                   </div>
-                  <p className="text-slate-100 leading-snug">{g.chat}</p>
+                  <p className="text-[#F0E6D2] leading-snug">{g.chat}</p>
                   {g.statusReason && (
-                    <p className="text-[11px] italic text-slate-400 mt-0.5">
+                    <p className="text-[11px] italic text-[#A09B8C] mt-0.5">
                       {g.statusReason}
                     </p>
                   )}
                 </div>
                 {g.status === "completed" ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-4 h-4 text-[#2ED88B] shrink-0 mt-0.5" />
                 ) : g.status === "failed" ? (
-                  <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <XCircle className="w-4 h-4 text-[#D13639] shrink-0 mt-0.5" />
                 ) : (
-                  <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <Clock className="w-4 h-4 text-[#C89B3C] shrink-0 mt-0.5" />
                 )}
               </div>
             ))}
@@ -449,24 +490,24 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
       {/* 4. Full Match Scoreboard */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <MiniScoreboardColumn
-          title="Đội mình (Allies)"
+          title="Đội Xanh · Đồng minh (Allies)"
           players={summary.allies}
-          accent="text-sky-300"
-          headerBg="bg-sky-950/40 border border-sky-500/30"
+          accent="text-[#CDFAFA]"
+          headerCls="bg-gradient-to-r from-[#072B36] to-[#091428] border border-[#0AC8B9]/60"
         />
         <MiniScoreboardColumn
-          title="Đội địch (Enemies)"
+          title="Đội Đỏ · Đối thủ (Enemies)"
           players={summary.enemies}
-          accent="text-rose-300"
-          headerBg="bg-rose-950/40 border border-rose-500/30"
+          accent="text-[#FFD0D2]"
+          headerCls="bg-gradient-to-r from-[#360E15] to-[#091428] border border-[#D13639]/60"
         />
       </section>
 
       {/* 5. Objectives, Minute Checkpoints & Events Chronology */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-2xl bg-[#111827] border border-[#25314d] p-4 space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-[#f0e6d2] flex items-center gap-1.5">
-            <Flame className="w-3.5 h-3.5 text-amber-400" /> Mục tiêu lớn & Tiến trình từng phút
+        <div className="hex-panel p-4 space-y-3">
+          <h3 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C8AA6E] flex items-center gap-1.5">
+            <Flame className="w-3.5 h-3.5 text-[#C89B3C]" /> Mục tiêu lớn & Tiến trình từng phút
           </h3>
 
           {summary.objectives.length > 0 && (
@@ -474,9 +515,9 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
               {summary.objectives.map((o) => (
                 <span
                   key={o.eventId}
-                  className="px-2 py-1 rounded-md bg-[#161f33] border border-[#25314d] text-[11px] font-mono text-slate-200"
+                  className="px-2 py-1 rounded-[2px] bg-[#010A13] border border-[#785A28] text-[11px] font-mono text-[#F0E6D2]"
                 >
-                  <strong className="text-[#c8aa6e]">{o.gameTime}</strong>{" "}
+                  <strong className="text-[#C89B3C]">{o.gameTime}</strong>{" "}
                   {o.eventName} {o.detail ? `(${o.detail})` : ""}
                 </span>
               ))}
@@ -488,40 +529,42 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
               {summary.timeline.map((cp, idx) => (
                 <div
                   key={`${cp.gameTime}-${idx}`}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#0a0e17] border border-[#25314d]/70 text-[11px] font-mono"
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[2px] bg-[#010A13] border border-[#463714]/80 text-[11px] font-mono"
                 >
-                  <span className="text-[#c8aa6e] font-bold">{cp.gameTime}</span>
-                  <span className="text-slate-200">
+                  <span className="text-[#C89B3C] font-bold">{cp.gameTime}</span>
+                  <span className="text-[#F0E6D2]">
                     Lv{cp.level} · {cp.kda} · {cp.cs} CS
                   </span>
-                  <span className="text-amber-300">{cp.gold}g</span>
+                  <span className="text-[#C8AA6E]">{cp.gold}g</span>
                 </div>
               ))}
             </div>
           ) : (
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[#A09B8C] italic">
               Chưa có mốc tiến trình theo phút.
             </p>
           )}
         </div>
 
-        <div className="rounded-2xl bg-[#111827] border border-[#25314d] p-4">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-[#f0e6d2] mb-2.5">
+        <div className="hex-panel p-4">
+          <h3 className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#C8AA6E] mb-2.5">
             Diễn biến trận đấu ({summary.events.length} sự kiện)
           </h3>
           {summary.events.length === 0 ? (
-            <p className="text-xs text-slate-500">Không có sự kiện nào được ghi nhận.</p>
+            <p className="text-xs text-[#A09B8C] italic">
+              Không có sự kiện nào được ghi nhận.
+            </p>
           ) : (
             <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
               {[...summary.events].reverse().map((ev) => (
                 <div
                   key={ev.id}
-                  className="flex items-start gap-2 px-2.5 py-1.5 rounded bg-[#0a0e17] border border-[#25314d]/70 text-[11px]"
+                  className="flex items-start gap-2 px-2.5 py-1.5 rounded-[2px] bg-[#010A13] border border-[#463714]/80 text-[11px]"
                 >
-                  <span className="font-mono text-[#c8aa6e] shrink-0">
+                  <span className="font-mono text-[#C89B3C] shrink-0">
                     {ev.gameTime}
                   </span>
-                  <span className="text-slate-200">{ev.summary}</span>
+                  <span className="text-[#F0E6D2]">{ev.summary}</span>
                 </div>
               ))}
             </div>

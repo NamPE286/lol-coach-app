@@ -1,6 +1,7 @@
 import React from "react";
 import type { PlayerSnapshot } from "../types";
 import { ItemIconRow } from "./ItemIcon";
+import { ChampionAvatar } from "./ChampionAvatar";
 
 interface TeamPanelProps {
   allies: PlayerSnapshot[];
@@ -11,20 +12,24 @@ const RosterList: React.FC<{
   title: string;
   players: PlayerSnapshot[];
   accent: string;
-  headerBg: string;
-}> = ({ title, players, accent, headerBg }) => (
-  <div className="rounded-xl bg-[#111827] border border-[#25314d] p-4 flex flex-col min-h-0">
-    <div className={`flex items-center justify-between px-3 py-2 rounded-lg mb-3 ${headerBg}`}>
-      <h3 className={`text-xs font-bold uppercase tracking-wider ${accent}`}>
+  headerCls: string;
+}> = ({ title, players, accent, headerCls }) => (
+  <div className="hex-panel p-4 flex flex-col min-h-0">
+    <div
+      className={`flex items-center justify-between px-3.5 py-2 rounded-[2px] mb-3 ${headerCls}`}
+    >
+      <h3
+        className={`font-lol-display text-xs font-bold uppercase tracking-[0.12em] ${accent}`}
+      >
         {title}
       </h3>
-      <span className="text-[11px] font-mono text-slate-300">
+      <span className="text-[11px] font-mono text-[#F0E6D2]">
         {players.length} tướng
       </span>
     </div>
 
     {players.length === 0 ? (
-      <div className="py-10 text-center text-xs text-slate-500">
+      <div className="py-12 text-center text-xs text-[#A09B8C] italic">
         Chưa có dữ liệu trận đấu (Live Client API 127.0.0.1:2999)
       </div>
     ) : (
@@ -32,37 +37,58 @@ const RosterList: React.FC<{
         {players.map((p, idx) => (
           <div
             key={`${p.displayLabel}-${idx}`}
-            className={`rounded-xl px-3.5 py-2.5 border text-xs transition ${
+            className={`rounded-[2px] px-3.5 py-2.5 border text-xs transition ${
               p.isMe
-                ? "bg-[#1a243b] border-[#c8aa6e]/60 shadow"
-                : "bg-[#161f33]/80 border-[#25314d]"
+                ? "bg-gradient-to-r from-[#1E1A10]/90 to-[#091428] border-[#C89B3C] shadow-[inset_0_0_12px_rgba(200,155,60,0.14)]"
+                : p.isAlly
+                ? "hex-card border-l-2 border-l-[#0AC8B9]/70"
+                : "hex-card border-l-2 border-l-[#D13639]/70"
             }`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="font-bold text-sm text-[#f0e6d2] truncate">
-                  {p.displayLabel}
-                </span>
-                <span className="px-1.5 py-0.5 rounded bg-[#0a0e17] border border-[#25314d] text-[10px] font-mono text-[#c8aa6e] shrink-0">
-                  Lv{p.level} {p.position ? `· ${p.position}` : ""}
-                </span>
-                {p.isDead && (
-                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-mono font-bold shrink-0">
-                    DEAD {p.respawnSecs}s
-                  </span>
-                )}
-              </div>
-              <span className="font-mono text-xs font-semibold text-slate-200 shrink-0">
-                {p.kills}/{p.deaths}/{p.assists} · {p.cs} CS
-              </span>
-            </div>
+            <div className="flex items-start gap-3">
+              <ChampionAvatar
+                champion={p.champion}
+                level={p.level}
+                isMe={p.isMe}
+                isAlly={p.isAlly}
+                isDead={p.isDead}
+                respawnSecs={p.respawnSecs}
+                size="md"
+              />
 
-            <ItemIconRow
-              items={p.items}
-              size="md"
-              showNames
-              emptyText="Chưa có trang bị"
-            />
+              <div className="flex-1 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-bold text-sm text-[#F0E6D2] truncate">
+                      {p.displayLabel}
+                    </span>
+                    {p.position && (
+                      <span className="px-1.5 py-0.2 rounded-[2px] bg-[#010A13] border border-[#785A28] text-[10px] font-mono text-[#C8AA6E] shrink-0">
+                        {p.position}
+                      </span>
+                    )}
+                    {p.isDead && (
+                      <span className="px-1.5 py-0.2 rounded-[2px] bg-[#3B1016] text-[#FFD0D2] border border-[#D13639] text-[10px] font-mono font-bold shrink-0">
+                        {p.respawnSecs}s
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-mono text-xs font-semibold text-[#F0E6D2] shrink-0">
+                    {p.kills}/{p.deaths}/{p.assists}{" "}
+                    <span className="text-[#A09B8C]">·</span>{" "}
+                    <span className="text-[#C8AA6E]">{p.cs} CS</span>
+                  </span>
+                </div>
+
+                <ItemIconRow
+                  items={p.items}
+                  size="md"
+                  slots={6}
+                  showNames
+                  emptyText="Chưa có trang bị"
+                />
+              </div>
+            </div>
           </div>
         ))}
       </div>
@@ -74,16 +100,16 @@ export const TeamPanel: React.FC<TeamPanelProps> = ({ allies, enemies }) => {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 h-full min-h-0">
       <RosterList
-        title="Đội mình (Allies)"
+        title="Đội Xanh · Đồng minh (Allies)"
         players={allies}
-        accent="text-sky-300"
-        headerBg="bg-sky-950/40 border border-sky-500/30"
+        accent="text-[#CDFAFA]"
+        headerCls="bg-gradient-to-r from-[#072B36] to-[#091428] border border-[#0AC8B9]/60"
       />
       <RosterList
-        title="Đội địch (Enemies)"
+        title="Đội Đỏ · Đối thủ (Enemies)"
         players={enemies}
-        accent="text-rose-300"
-        headerBg="bg-rose-950/40 border border-rose-500/30"
+        accent="text-[#FFD0D2]"
+        headerCls="bg-gradient-to-r from-[#360E15] to-[#091428] border border-[#D13639]/60"
       />
     </div>
   );

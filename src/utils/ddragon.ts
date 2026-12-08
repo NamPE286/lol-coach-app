@@ -12,16 +12,39 @@ export interface DDragonItem {
 interface DDragonStore {
   version: string;
   catalog: DDragonItem[];
+  championMap: Record<string, string>;
 }
 
 let cachedStore: DDragonStore = {
   version: FALLBACK_DDRAGON_VERSION,
   catalog: [],
+  championMap: {},
 };
 let loadPromise: Promise<DDragonStore> | null = null;
 
 export function getItemIconUrl(itemId: number, version = cachedStore.version): string {
   return `https://ddragon.leagueoflegends.com/cdn/${version}/img/item/${itemId}.png`;
+}
+
+function normalizeChampKey(raw: string): string {
+  return raw.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+export function getChampionIconUrl(
+  championName: string | null | undefined,
+  version = cachedStore.version,
+  championMap: Record<string, string> = cachedStore.championMap
+): string | null {
+  if (!championName) return null;
+  const trimmed = championName.trim();
+  if (!trimmed) return null;
+  const norm = normalizeChampKey(trimmed);
+  const resolved =
+    championMap[trimmed.toLowerCase()] ||
+    championMap[norm] ||
+    trimmed.replace(/[^a-zA-Z0-9]/g, "");
+  if (!resolved) return null;
+  return `https://ddragon.leagueoflegends.com/cdn/${version}/img/champion/${resolved}.png`;
 }
 
 async function fetchDDragon(): Promise<DDragonStore> {
@@ -35,9 +58,11 @@ async function fetchDDragon(): Promise<DDragonStore> {
       }
     }
 
-    const iResp = await fetch(
-      `https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/item.json`
-    );
+    const [iResp, cResp] = await Promise.all([
+      fetch(`https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/item.json`),
+      fetch(`https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/champion.json`),
+    ]);
+
     const catalogMap = new Map<string, { item: DDragonItem; score: number }>();
     if (iResp.ok) {
       const json = (await iResp.json()) as {
@@ -72,11 +97,27 @@ async function fetchDDragon(): Promise<DDragonStore> {
       }
     }
 
+    const championMap: Record<string, string> = {};
+    if (cResp.ok) {
+      const cJson = (await cResp.json()) as {
+        data?: Record<string, { id?: string; name?: string }>;
+      };
+      for (const [key, meta] of Object.entries(cJson.data ?? {})) {
+        const champId = meta.id || key;
+        championMap[champId.toLowerCase()] = champId;
+        championMap[normalizeChampKey(champId)] = champId;
+        if (meta.name) {
+          championMap[meta.name.toLowerCase()] = champId;
+          championMap[normalizeChampKey(meta.name)] = champId;
+        }
+      }
+    }
+
     const catalog = Array.from(catalogMap.values())
       .map((v) => v.item)
       .sort((a, b) => b.lower.length - a.lower.length);
 
-    cachedStore = { version, catalog };
+    cachedStore = { version, catalog, championMap };
   } catch {
     // Keep fallback version cleanly
   }
@@ -140,7 +181,10 @@ export function useDDragon() {
   return {
     version: store.version,
     catalog: store.catalog,
+    championMap: store.championMap,
     findItems: (text: string | null | undefined, maxItems = 4) =>
       matchItemsInText(text, store.catalog, maxItems),
+    getChampionIcon: (name: string | null | undefined) =>
+      getChampionIconUrl(name, store.version, store.championMap),
   };
 }
