@@ -1,4 +1,6 @@
-use crate::models::{MatchSnapshot, TrackedEvent, VisionInsight};
+use crate::models::{
+    MatchSnapshot, MinimapChampionSpot, StratCall, TrackedEvent, VisionInsight,
+};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,10 +14,20 @@ use uuid::Uuid;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GoalStatusUpdate {
+    pub id: String,
+    pub status: String, // "completed" | "failed"
+    #[serde(default)]
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct StratLlmPayload {
     #[serde(default = "default_priority")]
     pub priority: String,
+    #[serde(default)]
+    pub importance: u8,
     #[serde(default)]
     pub tts: String,
     #[serde(default)]
@@ -26,6 +38,8 @@ pub struct StratLlmPayload {
     pub is_macro: bool,
     #[serde(default)]
     pub request_tab: bool,
+    #[serde(default)]
+    pub goal_updates: Vec<GoalStatusUpdate>,
 }
 
 fn default_priority() -> String {
@@ -34,6 +48,8 @@ fn default_priority() -> String {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 struct RawVisionJson {
+    #[serde(default)]
+    champions: Vec<MinimapChampionSpot>,
     #[serde(default)]
     visible_enemies: Vec<String>,
     #[serde(default)]
@@ -254,7 +270,8 @@ pub async fn analyze_vision_stateless(
             "Read the image file `{img_str}` (bottom-right 1/4 of screen showing LoL minimap & HUD). \
 Context: {context_summary}. \
 Extract ONLY facts NOT in the LoL API and reply strictly with ONE JSON object (no markdown): \
-{{\"visible_enemies\":[\"Champ (lane/area)\"],\"missing_enemies\":[\"Champ\"],\"wave_state\":\"short wave/lane push note\",\"opportunity\":\"dive/gank/free tower/objective or none\",\"danger\":\"gank/flank/low HP threat or none\",\"summary\":\"1 short line\"}}."
+{{\"champions\":[{{\"champion\":\"ChampName\",\"position\":\"River|Top|Mid|Bot|TopJungle|BotJungle|DragonPit|BaronPit|Base|Unknown\",\"team\":\"enemy|ally\",\"status\":\"visible|missing|ganking|low_hp|pushing|recalling\"}}],\"wave_state\":\"short wave/lane push note\",\"opportunity\":\"dive/gank/free tower/objective or none\",\"danger\":\"gank/flank/low HP threat or none\",\"summary\":\"1 short line\"}}. \
+Include EVERY enemy champion from Context in `champions` (set `position`:`Unknown`, `status`:`missing` if not visible on the minimap)."
         )
     } else {
         format!(
@@ -313,18 +330,44 @@ Extract scoreboard facts NOT in the API (objective spawn timers, enemy bounties,
         .unwrap_or("")
         .to_string();
 
-    let parsed = extract_json_object(&raw_resp)
+    let mut parsed = extract_json_object(&raw_resp)
         .and_then(|j| serde_json::from_str::<RawVisionJson>(&j).ok())
         .unwrap_or_else(|| RawVisionJson {
             summary: raw_resp.trim().chars().take(160).collect(),
             ..Default::default()
         });
 
+    if parsed.visible_enemies.is_empty() && !parsed.champions.is_empty() {
+        parsed.visible_enemies = parsed
+            .champions
+            .iter()
+            .filter(|c| {
+                !c.team.eq_ignore_ascii_case("ally")
+                    && !c.position.eq_ignore_ascii_case("Unknown")
+                    && !c.status.eq_ignore_ascii_case("missing")
+            })
+            .map(|c| format!("{} ({})", c.champion, c.position))
+            .collect();
+    }
+    if parsed.missing_enemies.is_empty() && !parsed.champions.is_empty() {
+        parsed.missing_enemies = parsed
+            .champions
+            .iter()
+            .filter(|c| {
+                !c.team.eq_ignore_ascii_case("ally")
+                    && (c.position.eq_ignore_ascii_case("Unknown")
+                        || c.status.eq_ignore_ascii_case("missing"))
+            })
+            .map(|c| c.champion.clone())
+            .collect();
+    }
+
     Ok(VisionInsight {
         id: Uuid::new_v4().to_string(),
         kind: kind.to_string(),
         game_time: game_time.to_string(),
         timestamp: Local::now().format("%H:%M:%S").to_string(),
+        champions: parsed.champions,
         visible_enemies: parsed.visible_enemies,
         missing_enemies: parsed.missing_enemies,
         wave_state: parsed.wave_state,
@@ -348,17 +391,26 @@ pub fn build_strat_prompt(
     events: &[TrackedEvent],
     minimap: Option<&VisionInsight>,
     tab: Option<&VisionInsight>,
+    active_goals: &[StratCall],
+    vietnamese_tts: bool,
 ) -> String {
     let mut parts = Vec::new();
     if is_first_turn {
-        parts.push(
+        let tts_rule = if vietnamese_tts {
+            "6. TTS RULES (VIETNAMESE): Keep `tts` to 3-8 natural, punchy VIETNAMESE words for fast action/opportunity (keeping English champion/item names if used, e.g. \"Đẩy lính lấy giáp trụ\", \"Rừng địch ở bot, đánh top ngay\", \"Băng trụ Rumble được\"). \
+If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Xem tin nhắn coach\" while putting 1-3 ultra-short Vietnamese lines in `chat`."
+        } else {
+            "6. TTS RULES: Keep `tts` to 2-6 punchy ENGLISH words for fast action/opportunity (e.g. \"Take plate then recall\", \"Jungle bot, fight top\", \"Dive Rumble now\"). \
+If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Check coach message\" while putting 1-3 ultra-short Vietnamese lines in `chat`."
+        };
+        parts.push(format!(
             "You are NamPE15's ultra-fast League of Legends live coach for this entire match.\n\
 RULES:\n\
 1. Always write champion names as `Champ (InGameName)`. Keep all item names in ENGLISH.\n\
 2. NEVER repeat raw announcements LoL already displays/plays (NO \"Dragon spawned\", \"An enemy died\", \"Turret destroyed\", \"You leveled up\", or raw HP/gold readouts). ONLY output the NEXT tactical action/decision the game does NOT tell the player (e.g. \"Shove wave & take plate\", \"Rotate Dragon 4v3\", \"Back off bush & recall for Stridebreaker\").\n\
 3. Actively call out OPPORTUNITIES (dive/kill window, enemy jungler opposite side, free tower/plate, free Dragon/Baron, level 6/11/16 spike) AND dangers.\n\
 4. Reply STRICTLY as ONE raw JSON object (no markdown fences): \
-{\"priority\":\"info|opportunity|warn|danger\",\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"is_macro\":false,\"request_tab\":false}\n\
+{{\"priority\":\"info|opportunity|warn|danger\",\"importance\":4,\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"is_macro\":false,\"request_tab\":false,\"goal_updates\":[{{\"id\":\"G1\",\"status\":\"completed|failed\",\"reason\":\"ngắn gọn\"}}]}}\n\
 5. SHOP RECOMMENDED DIRECTION (`build_hint`): Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop RECOMMENDED tab direction/tag + ENGLISH item name, e.g.:\n\
    - \"Recommended -> Anti-AP (Magic Resist): Force of Nature\"\n\
    - \"Recommended -> Anti-Healing: Mortal Reminder / Thornmail\"\n\
@@ -367,12 +419,19 @@ RULES:\n\
    - \"Recommended -> Survivability / Anti-Burst: Sterak's Gage / Zhonya's Hourglass\"\n\
    - \"Recommended -> Crit / DPS: Phantom Dancer / Infinity Edge\"\n\
    Leave `build_hint`: \"\" if no item guidance is needed on this tick.\n\
-6. TTS RULES: Keep `tts` to 2-6 punchy ENGLISH words for fast action/opportunity (e.g. \"Take plate then recall\", \"Jungle bot, fight top\", \"Dive Rumble now\"). \
-If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Check coach message\" while putting 1-3 ultra-short Vietnamese lines in `chat`.\n\
-7. Set `request_tab`:true ONLY when you specifically need objective timers/bounties/summoners from the scoreboard."
-                .to_string(),
-        );
+{tts_rule}\n\
+7. Set `request_tab`:true ONLY when you specifically need objective timers/bounties/summoners from the scoreboard.\n\
+8. OBJECTIVE TRACKING (`importance` & `goal_updates`): Every strat call is tracked as a tactical objective with `importance` 1-5 (5=khẩn cấp/sống còn, 4=cơ hội lớn/mục tiêu lớn, 3=quan trọng, 2=trung bình, 1=nhẹ). Review `ACTIVE_GOALS` against current state/events/minimap and emit `goal_updates` whenever a pending goal has clearly been achieved (\"completed\") or missed/expired/failed (\"failed\") with a concise Vietnamese `reason`. Leave `\"goal_updates\":[]` if unchanged."
+        ));
     }
+
+    let fmt_items = |items: &[crate::models::ItemSnapshot]| -> String {
+        items
+            .iter()
+            .map(|i| i.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
 
     let me_line = snap
         .me
@@ -393,7 +452,7 @@ If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro
                 m.cs,
                 m.is_dead,
                 m.respawn_secs,
-                m.items.join(", ")
+                fmt_items(&m.items)
             )
         })
         .unwrap_or_else(|| "Unknown".to_string());
@@ -414,7 +473,7 @@ If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro
                 } else {
                     String::new()
                 },
-                p.items.join(", ")
+                fmt_items(&p.items)
             )
         })
         .collect::<Vec<_>>()
@@ -436,7 +495,7 @@ If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro
                 } else {
                     String::new()
                 },
-                p.items.join(", ")
+                fmt_items(&p.items)
             )
         })
         .collect::<Vec<_>>()
@@ -457,8 +516,9 @@ If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro
     }
 
     if let Some(m) = minimap {
+        let positions_json = serde_json::to_string(&m.champions).unwrap_or_else(|_| "[]".into());
         parts.push(format!(
-            "MINIMAP({}): visible=[{}] missing=[{}] wave={} opp={} danger={}",
+            "MINIMAP({}): positions={positions_json} visible=[{}] missing=[{}] wave={} opp={} danger={}",
             m.game_time,
             m.visible_enemies.join(", "),
             m.missing_enemies.join(", "),
@@ -475,15 +535,71 @@ If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro
         ));
     }
 
+    if !active_goals.is_empty() {
+        let mut sorted: Vec<&StratCall> = active_goals.iter().collect();
+        sorted.sort_by(|a, b| {
+            b.importance
+                .cmp(&a.importance)
+                .then_with(|| b.created_game_secs.cmp(&a.created_game_secs))
+        });
+        let goals_str = sorted
+            .into_iter()
+            .take(8)
+            .map(|g| format!("[{} (imp {}, {}): {}]", g.short_id, g.importance, g.game_time, g.chat))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        parts.push(format!("ACTIVE_GOALS: {goals_str}"));
+    }
+
     parts.push("Respond with ONE JSON object now.".to_string());
     parts.join("\n")
 }
 
-pub fn parse_strat_response(raw: &str) -> StratLlmPayload {
+fn default_importance_for_priority(priority: &str) -> u8 {
+    match priority.to_lowercase().as_str() {
+        "danger" => 5,
+        "opportunity" => 4,
+        "warn" => 3,
+        _ => 2,
+    }
+}
+
+pub fn parse_strat_response(raw: &str, vietnamese_tts: bool) -> StratLlmPayload {
+    let macro_tts = if vietnamese_tts {
+        "Xem tin nhắn coach"
+    } else {
+        "Check coach message"
+    };
+
     if let Some(json_str) = extract_json_object(raw) {
         if let Ok(mut p) = serde_json::from_str::<StratLlmPayload>(&json_str) {
-            if p.is_macro && !p.tts.eq_ignore_ascii_case("Check coach message") {
-                p.tts = "Check coach message".to_string();
+            p.importance = if p.importance == 0 {
+                default_importance_for_priority(&p.priority)
+            } else {
+                p.importance.clamp(1, 5)
+            };
+            p.goal_updates = p
+                .goal_updates
+                .into_iter()
+                .filter_map(|mut u| {
+                    let st = u.status.trim().to_lowercase();
+                    if st == "completed" || st == "failed" {
+                        u.id = u.id.trim().to_string();
+                        u.status = st;
+                        u.reason = u.reason.trim().to_string();
+                        if u.id.is_empty() {
+                            None
+                        } else {
+                            Some(u)
+                        }
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+
+            if p.is_macro && !p.tts.eq_ignore_ascii_case(macro_tts) {
+                p.tts = macro_tts.to_string();
             }
             if p.chat.trim().is_empty() {
                 p.chat = p.tts.clone();
@@ -496,7 +612,8 @@ pub fn parse_strat_response(raw: &str) -> StratLlmPayload {
     let short_chat: String = clean.chars().take(220).collect();
     StratLlmPayload {
         priority: "info".to_string(),
-        tts: "Check coach message".to_string(),
+        importance: 2,
+        tts: macro_tts.to_string(),
         chat: if short_chat.is_empty() {
             "Ổn định — tiếp tục giữ nhịp farm & tầm nhìn.".to_string()
         } else {
@@ -505,6 +622,7 @@ pub fn parse_strat_response(raw: &str) -> StratLlmPayload {
         build_hint: String::new(),
         is_macro: true,
         request_tab: false,
+        goal_updates: Vec::new(),
     }
 }
 
@@ -548,22 +666,43 @@ mod tests {
     #[test]
     fn test_extract_json_with_fences_and_prose() {
         let raw = "Here is the callout:\n```json\n{\"priority\":\"opportunity\",\"tts\":\"Kill Rumble now\",\"chat\":\"Rumble hết chiêu — lao vào ăn mạng!\",\"is_macro\":false,\"request_tab\":false}\n```\nGood luck.";
-        let parsed = parse_strat_response(raw);
+        let parsed = parse_strat_response(raw, false);
         assert_eq!(parsed.priority, "opportunity");
+        assert_eq!(parsed.importance, 4);
         assert_eq!(parsed.tts, "Kill Rumble now");
         assert!(!parsed.is_macro);
         assert!(!parsed.request_tab);
     }
 
     #[test]
-    fn test_macro_forces_check_coach_message_tts() {
-        let raw = r#"{"priority":"warn","tts":"Build Force of Nature next","chat":"Lên Force of Nature chống 3 AP","build_hint":"Recommended -> Anti-AP (Magic Resist): Force of Nature","is_macro":true,"request_tab":false}"#;
-        let parsed = parse_strat_response(raw);
-        assert!(parsed.is_macro);
-        assert_eq!(parsed.tts, "Check coach message");
+    fn test_macro_and_goal_updates() {
+        let raw = r#"{"priority":"warn","importance":5,"tts":"Build Force of Nature next","chat":"Lên Force of Nature chống 3 AP","build_hint":"Recommended -> Anti-AP (Magic Resist): Force of Nature","is_macro":true,"request_tab":false,"goal_updates":[{"id":"G1","status":"COMPLETED","reason":"Đã đẩy xong và lấy 2 giáp trụ"},{"id":"G2","status":"invalid","reason":"ignore"}]}"#;
+        let parsed_en = parse_strat_response(raw, false);
+        assert!(parsed_en.is_macro);
+        assert_eq!(parsed_en.importance, 5);
+        assert_eq!(parsed_en.tts, "Check coach message");
+        assert_eq!(parsed_en.goal_updates.len(), 1);
+        assert_eq!(parsed_en.goal_updates[0].id, "G1");
+        assert_eq!(parsed_en.goal_updates[0].status, "completed");
         assert_eq!(
-            parsed.build_hint,
+            parsed_en.build_hint,
             "Recommended -> Anti-AP (Magic Resist): Force of Nature"
         );
+
+        let parsed_vi = parse_strat_response(raw, true);
+        assert!(parsed_vi.is_macro);
+        assert_eq!(parsed_vi.tts, "Xem tin nhắn coach");
+    }
+
+    #[test]
+    fn test_parse_minimap_champion_positions() {
+        let raw = r#"{"champions":[{"champion":"LeeSin","position":"River","team":"enemy","status":"ganking"},{"champion":"Ahri","position":"Unknown","team":"enemy","status":"missing"}],"wave_state":"pushing top","opportunity":"none","danger":"LeeSin in River","summary":"LeeSin near top river"}"#;
+        let parsed: RawVisionJson = serde_json::from_str(raw).expect("parse vision json");
+        assert_eq!(parsed.champions.len(), 2);
+        assert_eq!(parsed.champions[0].champion, "LeeSin");
+        assert_eq!(parsed.champions[0].position, "River");
+        assert_eq!(parsed.champions[0].team, "enemy");
+        assert_eq!(parsed.champions[0].status, "ganking");
+        assert_eq!(parsed.champions[1].position, "Unknown");
     }
 }

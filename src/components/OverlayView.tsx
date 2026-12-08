@@ -3,13 +3,24 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
-  Compass,
   Flame,
   Info,
   Keyboard,
   Sparkles,
 } from "lucide-react";
 import type { EngineStatus, StratCall, UiBootstrapState } from "../types";
+import { BuildHintBadge } from "./ItemIcon";
+
+function pickTopObjective(list: StratCall[]): StratCall | null {
+  if (!list || list.length === 0) return null;
+  const pending = list.filter((s) => (s.status || "pending") === "pending");
+  const pool = pending.length > 0 ? pending : [list[0]];
+  return [...pool].sort((a, b) => {
+    const impDiff = (b.importance || 2) - (a.importance || 2);
+    if (impDiff !== 0) return impDiff;
+    return (b.createdGameSecs || 0) - (a.createdGameSecs || 0);
+  })[0];
+}
 
 export const OverlayView: React.FC = () => {
   const [activeStrat, setActiveStrat] = useState<StratCall | null>(null);
@@ -19,13 +30,24 @@ export const OverlayView: React.FC = () => {
   useEffect(() => {
     let hideTimer: number | undefined;
 
+    const showGoal = (goal: StratCall | null) => {
+      if (!goal) {
+        setVisible(false);
+        return;
+      }
+      setActiveStrat(goal);
+      setVisible(true);
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        setVisible(false);
+      }, 12000);
+    };
+
     invoke<UiBootstrapState>("get_initial_state")
       .then((boot) => {
         setTabStatus(boot.status.tabStatus);
-        if (boot.strats.length > 0) {
-          setActiveStrat(boot.strats[0]);
-          setVisible(true);
-        }
+        const top = pickTopObjective(boot.strats);
+        if (top) showGoal(top);
       })
       .catch(() => {});
 
@@ -36,12 +58,12 @@ export const OverlayView: React.FC = () => {
     }).then((u) => unlisteners.push(u));
 
     listen<StratCall>("lol:strat", (e) => {
-      setActiveStrat(e.payload);
-      setVisible(true);
-      if (hideTimer) window.clearTimeout(hideTimer);
-      hideTimer = window.setTimeout(() => {
-        setVisible(false);
-      }, 12000);
+      showGoal(e.payload);
+    }).then((u) => unlisteners.push(u));
+
+    listen<StratCall[]>("lol:strats_sync", (e) => {
+      const top = pickTopObjective(e.payload);
+      if (top) showGoal(top);
     }).then((u) => unlisteners.push(u));
 
     return () => {
@@ -89,7 +111,7 @@ export const OverlayView: React.FC = () => {
           data-tauri-drag-region
           className="inline-flex items-center gap-2 self-start px-3 py-1 rounded-full bg-amber-500/90 text-[#0a0e17] font-bold text-xs shadow-lg animate-pulse"
         >
-          <Keyboard className="w-3.5 h-3.5" /> PRESS TAB FOR COACH
+          <Keyboard className="w-3.5 h-3.5" /> BẤM TAB GIÙM COACH (5s)
         </div>
       )}
 
@@ -103,6 +125,9 @@ export const OverlayView: React.FC = () => {
           <div className="flex items-center justify-between gap-2 mb-1">
             <div className="flex items-center gap-1.5">
               {styleFor(activeStrat.priority).icon}
+              <span className="px-1 py-0.2 rounded bg-black/40 font-mono text-[10px] font-bold text-slate-200">
+                {activeStrat.shortId || "G"} · ★{activeStrat.importance || 2}
+              </span>
               <span className="font-mono text-[11px] font-bold text-[#c8aa6e]">
                 {activeStrat.gameTime}
               </span>
@@ -116,7 +141,7 @@ export const OverlayView: React.FC = () => {
             </div>
             {activeStrat.isMacro && (
               <span className="text-[10px] font-mono text-cyan-300 uppercase">
-                SCREEN 2 MACRO
+                MÀN HÌNH 2
               </span>
             )}
           </div>
@@ -126,11 +151,8 @@ export const OverlayView: React.FC = () => {
           </p>
 
           {activeStrat.buildHint && (
-            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[#f0e6d2] bg-[#c8aa6e]/15 border border-[#c8aa6e]/40 rounded-md px-2 py-1">
-              <Compass className="w-3.5 h-3.5 text-[#c8aa6e] shrink-0" />
-              <span className="truncate font-medium">
-                {activeStrat.buildHint}
-              </span>
+            <div className="mt-1.5">
+              <BuildHintBadge hint={activeStrat.buildHint} compact />
             </div>
           )}
         </div>

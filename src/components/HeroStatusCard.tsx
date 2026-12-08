@@ -1,6 +1,7 @@
 import React from "react";
-import { Coins, Heart, Eye, RefreshCw, Compass } from "lucide-react";
+import { Coins, Heart, Eye, RefreshCw } from "lucide-react";
 import type { MatchSnapshot, VisionInsight } from "../types";
+import { BuildHintBadge, ItemIconRow } from "./ItemIcon";
 
 interface HeroStatusCardProps {
   snapshot: MatchSnapshot | null;
@@ -26,7 +27,7 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-      {/* Left 2 cols: Player Status */}
+      {/* Left 2 cols: Personal Status + Item Icons + Build Direction */}
       <div className="lg:col-span-2 rounded-xl bg-[#111827] border border-[#25314d] p-4 flex flex-col justify-between">
         {me ? (
           <>
@@ -84,31 +85,19 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
               </div>
             </div>
 
-            {/* Items */}
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {me.items.length > 0 ? (
-                me.items.map((item, idx) => (
-                  <span
-                    key={`${item}-${idx}`}
-                    className="px-2 py-0.5 rounded bg-[#161f33] border border-[#25314d] text-[11px] text-slate-200"
-                  >
-                    {item}
-                  </span>
-                ))
-              ) : (
-                <span className="text-xs text-slate-500 italic">
-                  No items purchased yet
-                </span>
-              )}
+            {/* Item Icons */}
+            <div className="mt-3">
+              <ItemIconRow
+                items={me.items}
+                size="md"
+                showNames
+                emptyText="Chưa mua trang bị"
+              />
             </div>
 
             {latestBuildHint && (
-              <div className="mt-3 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#c8aa6e]/10 border border-[#c8aa6e]/40 text-xs text-[#f0e6d2]">
-                <Compass className="w-4 h-4 text-[#c8aa6e] shrink-0" />
-                <span className="font-semibold text-[#c8aa6e]">
-                  Shop Recommended:
-                </span>
-                <span className="truncate">{latestBuildHint}</span>
+              <div className="mt-2.5">
+                <BuildHintBadge hint={latestBuildHint} />
               </div>
             )}
           </>
@@ -120,7 +109,7 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
         )}
       </div>
 
-      {/* Right col: 1/4 Bottom-Right Minimap Vision Preview */}
+      {/* Right col: 1/4 Bottom-Right Minimap Vision Preview & Champion Positions */}
       <div className="rounded-xl bg-[#111827] border border-[#25314d] p-3 flex flex-col justify-between">
         <div className="flex items-center justify-between mb-2">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
@@ -141,9 +130,37 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
               alt="Minimap 1/4 crop"
               className="w-full h-24 object-cover rounded-lg border border-[#25314d]"
             />
-            <p className="text-[11px] text-slate-300 line-clamp-2 leading-snug">
-              {lastMinimap.summary || lastMinimap.waveState || "Minimap active"}
-            </p>
+            {lastMinimap.champions && lastMinimap.champions.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {lastMinimap.champions.slice(0, 5).map((c, idx) => {
+                  const isMissing =
+                    c.position.toLowerCase() === "unknown" ||
+                    c.status.toLowerCase() === "missing";
+                  const isDanger =
+                    c.status.toLowerCase() === "ganking" ||
+                    c.position.toLowerCase() === "river";
+                  return (
+                    <span
+                      key={`${c.champion}-${idx}`}
+                      title={`team=${c.team}, status=${c.status}`}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                        isDanger
+                          ? "bg-rose-500/20 text-rose-200 border-rose-500/40"
+                          : isMissing
+                          ? "bg-slate-800 text-slate-400 border-slate-700"
+                          : "bg-cyan-500/15 text-cyan-200 border-cyan-500/30"
+                      }`}
+                    >
+                      {c.champion} · {c.position}
+                    </span>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-300 line-clamp-2 leading-snug">
+                {lastMinimap.summary || lastMinimap.waveState || "Minimap active"}
+              </p>
+            )}
             <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
               <span>{lastMinimap.timestamp}</span>
               {lastMinimap.latencyMs > 0 && <span>{lastMinimap.latencyMs}ms</span>}

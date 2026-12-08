@@ -1,4 +1,6 @@
-use crate::models::{AllGameData, MatchSnapshot, ObjectiveSummary, PlayerEntry, PlayerSnapshot};
+use crate::models::{
+    AllGameData, ItemSnapshot, MatchSnapshot, ObjectiveSummary, PlayerEntry, PlayerSnapshot,
+};
 use reqwest::Client;
 use std::time::Duration;
 
@@ -83,11 +85,14 @@ pub fn normalize_snapshot(raw: &AllGameData, preferred_ign: &str) -> Option<Matc
         let ign = player_ign(p);
         let is_ally = p.team == my_team;
         let is_me = is_ally && ign.eq_ignore_ascii_case(&me_ign) && p.champion_name == me_entry.champion_name;
-        let items: Vec<String> = p
+        let items: Vec<ItemSnapshot> = p
             .items
             .iter()
             .filter(|it| it.item_id != 0 && !it.display_name.is_empty())
-            .map(|it| it.display_name.clone())
+            .map(|it| ItemSnapshot {
+                id: it.item_id,
+                name: it.display_name.clone(),
+            })
             .collect();
 
         let snap = PlayerSnapshot {
@@ -231,7 +236,13 @@ mod tests {
         assert_eq!(snap.current_gold, 1450);
         let me = snap.me.unwrap();
         assert_eq!(me.display_label, "Garen (NamPE15)");
-        assert_eq!(me.items, vec!["Stridebreaker"]);
+        assert_eq!(
+            me.items,
+            vec![ItemSnapshot {
+                id: 6631,
+                name: "Stridebreaker".into()
+            }]
+        );
         assert_eq!(snap.enemies[0].display_label, "Rumble (hdhdhdhd)");
         assert_eq!(snap.enemies[0].respawn_secs, 12);
         assert_eq!(snap.recent_objectives.len(), 1);

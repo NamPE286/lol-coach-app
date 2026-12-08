@@ -9,6 +9,12 @@ export interface AppConfig {
   visionEnabled: boolean;
   overlayEnabled: boolean;
   ttsRate: number;
+  ttsProvider: "edge_vi_female" | "edge_vi_male" | "sapi_en" | string;
+}
+
+export interface ItemSnapshot {
+  id: number;
+  name: string;
 }
 
 export interface PlayerSnapshot {
@@ -26,7 +32,7 @@ export interface PlayerSnapshot {
   cs: number;
   isDead: boolean;
   respawnSecs: number;
-  items: string[];
+  items: ItemSnapshot[];
 }
 
 export interface ObjectiveSummary {
@@ -60,11 +66,19 @@ export interface TrackedEvent {
   urgentLlm: boolean;
 }
 
+export interface MinimapChampionSpot {
+  champion: string;
+  position: string;
+  team: string;
+  status: string;
+}
+
 export interface VisionInsight {
   id: string;
   kind: "minimap" | "tab" | string;
   gameTime: string;
   timestamp: string;
+  champions: MinimapChampionSpot[];
   visibleEnemies: string[];
   missingEnemies: string[];
   waveState: string;
@@ -78,6 +92,11 @@ export interface VisionInsight {
 
 export interface StratCall {
   id: string;
+  shortId: string;
+  importance: number;
+  status: "pending" | "completed" | "failed" | string;
+  statusReason?: string | null;
+  createdGameSecs: number;
   gameTime: string;
   timestamp: string;
   trigger: string;

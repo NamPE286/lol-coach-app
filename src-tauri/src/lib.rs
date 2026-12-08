@@ -42,6 +42,7 @@ async fn update_config(
 ) -> Result<AppConfig, String> {
     state.tts.set_enabled(config.tts_enabled);
     state.tts.set_rate(config.tts_rate);
+    state.tts.set_provider(config.tts_provider.clone());
     if !config.overlay_enabled {
         if let Some(overlay) = app.get_webview_window("overlay") {
             let _ = overlay.hide();
@@ -99,7 +100,12 @@ async fn request_tab_now(
         }
         Ok(armed)
     } else {
-        state.tts.speak_async("TAB for me", true);
+        let cue = if state.tts.is_vietnamese() {
+            "TAB giùm mình"
+        } else {
+            "TAB for me"
+        };
+        state.tts.speak_async(cue, true);
         Ok(false)
     }
 }
@@ -131,6 +137,41 @@ async fn test_minimap_capture() -> Result<String, String> {
     .await
     .map_err(|e| e.to_string())??;
     Ok(res.preview_b64)
+}
+
+#[tauri::command]
+async fn update_goal_status(
+    app: AppHandle,
+    id: String,
+    status: String,
+    reason: Option<String>,
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<(), String> {
+    let norm = match status.trim().to_lowercase().as_str() {
+        "completed" => "completed",
+        "failed" => "failed",
+        _ => "pending",
+    };
+    let synced = {
+        let mut log = state.strats.write().await;
+        if let Some(goal) = log
+            .iter_mut()
+            .find(|g| g.id == id || g.short_id.eq_ignore_ascii_case(&id))
+        {
+            goal.status = norm.to_string();
+            goal.status_reason = reason.and_then(|r| {
+                let t = r.trim().to_string();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t)
+                }
+            });
+        }
+        log.clone()
+    };
+    let _ = app.emit("lol:strats_sync", synced);
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -168,6 +209,7 @@ pub fn run() {
             trigger_strat_now,
             test_tts,
             test_minimap_capture,
+            update_goal_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -155,12 +155,12 @@ impl EventTracker {
             let entry = self
                 .known_items
                 .entry(p.display_label.clone())
-                .or_insert_with(|| p.items.iter().cloned().collect());
+                .or_insert_with(|| p.items.iter().map(|i| i.name.clone()).collect());
             for item in &p.items {
-                if !entry.contains(item) {
-                    entry.insert(item.clone());
+                if !entry.contains(&item.name) {
+                    entry.insert(item.name.clone());
                     let is_notable = !matches!(
-                        item.as_str(),
+                        item.name.as_str(),
                         "Health Potion"
                             | "Stealth Ward"
                             | "Oracle Lens"
@@ -183,7 +183,7 @@ impl EventTracker {
                             t,
                             "ItemSpike",
                             sev,
-                            format!("{} completed {}", p.display_label, item),
+                            format!("{} completed {}", p.display_label, item.name),
                             !p.is_ally || p.is_me,
                         ));
                     }
@@ -274,7 +274,7 @@ impl EventTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::PlayerSnapshot;
+    use crate::models::{ItemSnapshot, PlayerSnapshot};
 
     fn base_snap(secs: u64, hp_pct: u32, gold: u32, lvl: u32, enemy_dead: bool) -> MatchSnapshot {
         let me = PlayerSnapshot {
@@ -292,7 +292,10 @@ mod tests {
             cs: 40,
             is_dead: false,
             respawn_secs: 0,
-            items: vec!["Berserker's Greaves".into()],
+            items: vec![ItemSnapshot {
+                id: 3006,
+                name: "Berserker's Greaves".into(),
+            }],
         };
         let enemy = PlayerSnapshot {
             in_game_name: "hdhdhdhd".into(),

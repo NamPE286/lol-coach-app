@@ -1,5 +1,6 @@
 import React from "react";
 import type { PlayerSnapshot } from "../types";
+import { ItemIconRow } from "./ItemIcon";
 
 interface TeamPanelProps {
   allies: PlayerSnapshot[];
@@ -10,47 +11,58 @@ const RosterList: React.FC<{
   title: string;
   players: PlayerSnapshot[];
   accent: string;
-}> = ({ title, players, accent }) => (
-  <div className="rounded-xl bg-[#111827] border border-[#25314d] p-3">
-    <h3 className={`text-xs font-bold uppercase tracking-wider mb-2 ${accent}`}>
-      {title}
-    </h3>
+  headerBg: string;
+}> = ({ title, players, accent, headerBg }) => (
+  <div className="rounded-xl bg-[#111827] border border-[#25314d] p-4 flex flex-col min-h-0">
+    <div className={`flex items-center justify-between px-3 py-2 rounded-lg mb-3 ${headerBg}`}>
+      <h3 className={`text-xs font-bold uppercase tracking-wider ${accent}`}>
+        {title}
+      </h3>
+      <span className="text-[11px] font-mono text-slate-300">
+        {players.length} tướng
+      </span>
+    </div>
+
     {players.length === 0 ? (
-      <p className="text-xs text-slate-500">No players yet</p>
+      <div className="py-10 text-center text-xs text-slate-500">
+        Chưa có dữ liệu trận đấu (Live Client API 127.0.0.1:2999)
+      </div>
     ) : (
-      <div className="space-y-1.5">
+      <div className="space-y-2.5 overflow-y-auto pr-1">
         {players.map((p, idx) => (
           <div
             key={`${p.displayLabel}-${idx}`}
-            className={`rounded-lg px-2.5 py-1.5 border text-xs ${
+            className={`rounded-xl px-3.5 py-2.5 border text-xs transition ${
               p.isMe
-                ? "bg-[#1a243b] border-[#c8aa6e]/50"
-                : "bg-[#161f33]/70 border-[#25314d]/80"
+                ? "bg-[#1a243b] border-[#c8aa6e]/60 shadow"
+                : "bg-[#161f33]/80 border-[#25314d]"
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="font-semibold text-slate-100 truncate">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-bold text-sm text-[#f0e6d2] truncate">
                   {p.displayLabel}
                 </span>
-                <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                  Lv{p.level}
+                <span className="px-1.5 py-0.5 rounded bg-[#0a0e17] border border-[#25314d] text-[10px] font-mono text-[#c8aa6e] shrink-0">
+                  Lv{p.level} {p.position ? `· ${p.position}` : ""}
                 </span>
                 {p.isDead && (
-                  <span className="px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 text-[10px] font-mono shrink-0">
-                    {p.respawnSecs}s
+                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-mono font-bold shrink-0">
+                    DEAD {p.respawnSecs}s
                   </span>
                 )}
               </div>
-              <span className="font-mono text-[11px] text-slate-200 shrink-0">
-                {p.kills}/{p.deaths}/{p.assists} · {p.cs}cs
+              <span className="font-mono text-xs font-semibold text-slate-200 shrink-0">
+                {p.kills}/{p.deaths}/{p.assists} · {p.cs} CS
               </span>
             </div>
-            {p.items.length > 0 && (
-              <p className="mt-0.5 text-[10px] text-slate-400 truncate">
-                {p.items.join(", ")}
-              </p>
-            )}
+
+            <ItemIconRow
+              items={p.items}
+              size="md"
+              showNames
+              emptyText="Chưa có trang bị"
+            />
           </div>
         ))}
       </div>
@@ -60,9 +72,19 @@ const RosterList: React.FC<{
 
 export const TeamPanel: React.FC<TeamPanelProps> = ({ allies, enemies }) => {
   return (
-    <div className="space-y-3">
-      <RosterList title="Enemies" players={enemies} accent="text-rose-400" />
-      <RosterList title="Allies" players={allies} accent="text-sky-400" />
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 h-full min-h-0">
+      <RosterList
+        title="Đội mình (Allies)"
+        players={allies}
+        accent="text-sky-300"
+        headerBg="bg-sky-950/40 border border-sky-500/30"
+      />
+      <RosterList
+        title="Đội địch (Enemies)"
+        players={enemies}
+        accent="text-rose-300"
+        headerBg="bg-rose-950/40 border border-rose-500/30"
+      />
     </div>
   );
 };

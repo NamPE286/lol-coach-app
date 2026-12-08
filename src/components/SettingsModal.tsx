@@ -15,6 +15,21 @@ const AVAILABLE_MODELS = [
   "gemini-4-neon-low",
 ];
 
+const TTS_PROVIDERS = [
+  {
+    id: "edge_vi_female",
+    label: "Edge Neural VI — Hoài My (Nữ, tự nhiên, ~250ms)",
+  },
+  {
+    id: "edge_vi_male",
+    label: "Edge Neural VI — Nam Minh (Nam, rõ ràng, ~250ms)",
+  },
+  {
+    id: "sapi_en",
+    label: "Windows SAPI5 Offline (Tiếng Anh, <50ms)",
+  },
+];
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   config,
   onSave,
@@ -84,6 +99,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div className="col-span-2">
+              <label className="block text-slate-300 font-semibold mb-1">
+                TTS Voice / Engine
+              </label>
+              <select
+                value={form.ttsProvider || "edge_vi_female"}
+                onChange={(e) =>
+                  setForm({ ...form, ttsProvider: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-[#0a0e17] border border-[#25314d] text-slate-100"
+              >
+                {TTS_PROVIDERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-slate-300 font-semibold mb-1">
+                TTS Speed ({form.ttsRate >= 0 ? `+${form.ttsRate * 10}%` : `${form.ttsRate * 10}%`})
+              </label>
+              <input
+                type="range"
+                min={-3}
+                max={5}
+                step={1}
+                value={form.ttsRate}
+                onChange={(e) =>
+                  setForm({ ...form, ttsRate: Number(e.target.value) })
+                }
+                className="w-full accent-[#c8aa6e] mt-2"
+              />
             </div>
           </div>
 

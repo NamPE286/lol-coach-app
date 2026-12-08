@@ -43,7 +43,7 @@ pub struct SharedCoachState {
 impl SharedCoachState {
     pub fn new() -> Self {
         let cfg = AppConfig::default();
-        let tts = TtsEngine::new(cfg.tts_enabled, cfg.tts_rate);
+        let tts = TtsEngine::new(cfg.tts_enabled, cfg.tts_rate, cfg.tts_provider.clone());
         Self {
             config: RwLock::new(cfg),
             status: RwLock::new(EngineStatus::default()),
@@ -168,7 +168,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                             st.phase = "in_game".to_string();
                             emit_status(&app_api, &st);
                         }
-                        state_api.tts.speak_async("Match started", true);
+                        let vi_tts = state_api.tts.is_vietnamese();
+                        state_api.tts.speak_async(
+                            if vi_tts { "Vào trận rồi" } else { "Match started" },
+                            true,
+                        );
                         let _ = strat_tx_api.send(StratSignal {
                             trigger: "MatchStart".to_string(),
                             events: vec![],
@@ -179,15 +183,25 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     let new_events = tracker.diff(prev_snap.as_ref(), &snap, vision_latest.as_ref());
 
                     if !new_events.is_empty() {
-                        // Immediate local TTS reflex for critical HP / Gold / EnemyDown
+                        // Immediate local TTS reflex for critical HP / Gold
+                        let vi_tts = state_api.tts.is_vietnamese();
                         for ev in &new_events {
                             if ev.kind == "LowHpDanger" {
-                                state_api.tts.speak_async("Back off, recall now", true);
-                            } else if ev.kind == "HighGoldRecall" {
                                 state_api.tts.speak_async(
-                                    format!("Recall, {} gold", snap.current_gold),
-                                    false,
+                                    if vi_tts {
+                                        "Máu yếu, biến về ngay"
+                                    } else {
+                                        "Back off, recall now"
+                                    },
+                                    true,
                                 );
+                            } else if ev.kind == "HighGoldRecall" {
+                                let gold_msg = if vi_tts {
+                                    format!("Về mua đồ, {} vàng", snap.current_gold)
+                                } else {
+                                    format!("Recall, {} gold", snap.current_gold)
+                                };
+                                state_api.tts.speak_async(gold_msg, false);
                             }
                             let _ = app_api.emit("lol:event", ev.clone());
                         }
@@ -283,15 +297,22 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         .await;
 
                         if let Ok(Ok(res)) = cap {
+                            let enemies_list = snap
+                                .enemies
+                                .iter()
+                                .map(|e| e.champion.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ");
                             let ctx = format!(
-                                "Time {} | {} HP:{}% Gold:{}",
+                                "Time {} | {} HP:{}% Gold:{} | Enemies: [{}]",
                                 snap.game_time,
                                 snap.me
                                     .as_ref()
                                     .map(|m| m.display_label.as_str())
                                     .unwrap_or("Player"),
                                 snap.hp_pct,
-                                snap.current_gold
+                                snap.current_gold,
+                                enemies_list
                             );
                             let vis = analyze_vision_stateless(
                                 &cfg.vision_model,
@@ -390,6 +411,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         let mut saved_cid: Option<String> = None;
         let mut is_first_turn = true;
         let mut last_strat_at = Instant::now();
+        let mut goal_seq: u32 = 0;
 
         loop {
             if !state_strat.status.read().await.running {
@@ -444,12 +466,13 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         st.agy_busy = true;
                         emit_status(&app_strat, &st);
                     }
+                    let vi_tts = state_strat.tts.is_vietnamese();
                     let summary_prompt = format!(
                         "The match just ENDED at {}. Final snapshot:\n{}\n\
 Write a concise, structured post-game review in Vietnamese (always `Champ (InGameName)` and ENGLISH item names): \
 1) Match Overview, 2) What went well, 3) Mistakes & Key Turning Points, 4) Top 2 actionable improvements for next game.",
                         last_snap.game_time,
-                        build_strat_prompt(false, "MatchEnded", &last_snap, &[], None, None)
+                        build_strat_prompt(false, "MatchEnded", &last_snap, &[], None, None, &[], vi_tts)
                     );
                     let resp = conv.send_turn(&summary_prompt).await;
                     {
@@ -472,7 +495,14 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
                         };
                         *state_strat.summary.write().await = Some(summary.clone());
                         let _ = app_strat.emit("lol:summary", summary);
-                        state_strat.tts.speak_async("Match ended, check summary", true);
+                        state_strat.tts.speak_async(
+                            if vi_tts {
+                                "Hết trận, xem tổng kết"
+                            } else {
+                                "Match ended, check summary"
+                            },
+                            true,
+                        );
                     }
                 }
                 if let Some(conv) = match_conv.take() {
@@ -480,6 +510,7 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
                 }
                 saved_cid = None;
                 is_first_turn = true;
+                goal_seq = 0;
                 continue;
             }
 
@@ -520,6 +551,17 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
 
             let minimap = state_strat.last_minimap.read().await.clone();
             let tab = state_strat.last_tab.read().await.clone();
+            let vi_tts = state_strat.tts.is_vietnamese();
+            let active_goals: Vec<StratCall> = {
+                let log = state_strat.strats.read().await;
+                if log.is_empty() {
+                    goal_seq = 0;
+                }
+                log.iter()
+                    .filter(|s| s.status == "pending")
+                    .cloned()
+                    .collect()
+            };
             let prompt = build_strat_prompt(
                 is_first_turn,
                 &sig.trigger,
@@ -527,6 +569,8 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
                 &sig.events,
                 minimap.as_ref(),
                 tab.as_ref(),
+                &active_goals,
+                vi_tts,
             );
 
             {
@@ -548,7 +592,7 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
                         saved_cid = turn.conversation_id.clone();
                     }
 
-                    let parsed = parse_strat_response(&turn.response);
+                    let parsed = parse_strat_response(&turn.response, vi_tts);
                     let urgent_tts = matches!(parsed.priority.as_str(), "danger" | "opportunity");
                     if !parsed.tts.trim().is_empty() {
                         state_strat.tts.speak_async(parsed.tts.clone(), urgent_tts);
@@ -570,8 +614,14 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
                         Some(clean_hint)
                     };
 
+                    goal_seq += 1;
                     let call = StratCall {
                         id: Uuid::new_v4().to_string(),
+                        short_id: format!("G{goal_seq}"),
+                        importance: parsed.importance,
+                        status: "pending".to_string(),
+                        status_reason: None,
+                        created_game_secs: snap.game_time_secs,
                         game_time: snap.game_time.clone(),
                         timestamp: Local::now().format("%H:%M:%S").to_string(),
                         trigger: sig.trigger,
@@ -592,14 +642,36 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
                         emit_status(&app_strat, &st);
                     }
 
-                    {
+                    let synced_list = {
                         let mut log = state_strat.strats.write().await;
+                        for upd in &parsed.goal_updates {
+                            if let Some(target) = log
+                                .iter_mut()
+                                .find(|g| g.short_id.eq_ignore_ascii_case(&upd.id) || g.id == upd.id)
+                            {
+                                target.status = upd.status.clone();
+                                target.status_reason = if upd.reason.is_empty() {
+                                    None
+                                } else {
+                                    Some(upd.reason.clone())
+                                };
+                            }
+                        }
                         log.insert(0, call.clone());
                         if log.len() > 60 {
-                            log.truncate(60);
+                            // Keep pending goals prioritized when trimming oldest entries
+                            let mut pending_first: Vec<StratCall> =
+                                log.iter().filter(|g| g.status == "pending").cloned().collect();
+                            let others: Vec<StratCall> =
+                                log.iter().filter(|g| g.status != "pending").cloned().collect();
+                            pending_first.extend(others);
+                            pending_first.truncate(60);
+                            *log = pending_first;
                         }
-                    }
+                        log.clone()
+                    };
                     let _ = app_strat.emit("lol:strat", call);
+                    let _ = app_strat.emit("lol:strats_sync", synced_list);
                 }
                 Err(e) => {
                     // Respawn cleanly on next turn using saved conversation_id

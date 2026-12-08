@@ -29,7 +29,7 @@ impl TabTrigger {
                 if !armed_clone.load(Ordering::Relaxed) {
                     was_down = false;
                     armed_since = None;
-                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    tokio::time::sleep(Duration::from_millis(40)).await;
                     continue;
                 }
 
@@ -37,9 +37,9 @@ impl TabTrigger {
                     armed_since = Some(Instant::now());
                 }
 
-                // Timeout after 25s if player doesn't press TAB
+                // Silently cancel TAB capture request if player doesn't press TAB within 5s
                 if let Some(t) = armed_since {
-                    if t.elapsed() > Duration::from_secs(25) {
+                    if t.elapsed() >= Duration::from_secs(5) {
                         armed_clone.store(false, Ordering::Relaxed);
                         armed_since = None;
                         on_status("idle");
@@ -85,7 +85,12 @@ impl TabTrigger {
         if self.armed.swap(true, Ordering::SeqCst) {
             return false; // Already armed
         }
-        tts.speak_async("TAB for me", true);
+        let cue = if tts.is_vietnamese() {
+            "TAB giùm mình"
+        } else {
+            "TAB for me"
+        };
+        tts.speak_async(cue, true);
         true
     }
 

@@ -13,6 +13,12 @@ pub struct AppConfig {
     pub vision_enabled: bool,
     pub overlay_enabled: bool,
     pub tts_rate: i32,
+    #[serde(default = "default_tts_provider")]
+    pub tts_provider: String,
+}
+
+fn default_tts_provider() -> String {
+    "edge_vi_female".to_string()
 }
 
 impl Default for AppConfig {
@@ -28,6 +34,7 @@ impl Default for AppConfig {
             vision_enabled: true,
             overlay_enabled: true,
             tts_rate: 2,
+            tts_provider: default_tts_provider(),
         }
     }
 }
@@ -180,6 +187,13 @@ pub struct RawGameEvent {
 
 // ---------- Normalized Frontend / Coach Payloads ----------
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemSnapshot {
+    pub id: u32,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerSnapshot {
@@ -197,7 +211,7 @@ pub struct PlayerSnapshot {
     pub cs: u32,
     pub is_dead: bool,
     pub respawn_secs: u32,
-    pub items: Vec<String>,
+    pub items: Vec<ItemSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -237,6 +251,17 @@ pub struct TrackedEvent {
     pub urgent_llm: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MinimapChampionSpot {
+    pub champion: String,
+    pub position: String, // "Top" | "Mid" | "Bot" | "River" | "TopJungle" | "BotJungle" | "DragonPit" | "BaronPit" | "Base" | "Unknown"
+    #[serde(default)]
+    pub team: String, // "enemy" | "ally" | "unknown"
+    #[serde(default)]
+    pub status: String, // "visible" | "missing" | "ganking" | "low_hp" | "pushing" | "recalling"
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisionInsight {
@@ -244,6 +269,8 @@ pub struct VisionInsight {
     pub kind: String, // "minimap" | "tab"
     pub game_time: String,
     pub timestamp: String,
+    #[serde(default)]
+    pub champions: Vec<MinimapChampionSpot>,
     pub visible_enemies: Vec<String>,
     pub missing_enemies: Vec<String>,
     pub wave_state: String,
@@ -259,6 +286,11 @@ pub struct VisionInsight {
 #[serde(rename_all = "camelCase")]
 pub struct StratCall {
     pub id: String,
+    pub short_id: String,
+    pub importance: u8,
+    pub status: String, // "pending" | "completed" | "failed"
+    pub status_reason: Option<String>,
+    pub created_game_secs: u64,
     pub game_time: String,
     pub timestamp: String,
     pub trigger: String,
