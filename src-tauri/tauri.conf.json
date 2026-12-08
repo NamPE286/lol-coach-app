@@ -12,12 +12,30 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "LoL Coach — Antigravity Tactical Assistant",
         "width": 1340,
         "height": 860,
         "minWidth": 960,
         "minHeight": 640,
         "resizable": true
+      },
+      {
+        "label": "overlay",
+        "url": "index.html?view=overlay",
+        "title": "LoL Coach Overlay",
+        "width": 420,
+        "height": 220,
+        "x": 24,
+        "y": 96,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "resizable": false,
+        "focus": false,
+        "visible": false
       }
     ],
     "security": {

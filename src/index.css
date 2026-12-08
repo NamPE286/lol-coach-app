@@ -24,3 +24,11 @@
     background: #c8aa6e;
   }
 }
+
+html.overlay-mode,
+html.overlay-mode body,
+html.overlay-mode #root {
+  background: transparent !important;
+  background-color: transparent !important;
+  overflow: hidden !important;
+}

@@ -8,6 +8,9 @@ import {
   Volume2,
   Eye,
   Zap,
+  Layers,
+  Lock,
+  Unlock,
 } from "lucide-react";
 import type { EngineStatus } from "../types";
 
@@ -15,10 +18,14 @@ interface TopBarProps {
   status: EngineStatus;
   gameTime?: string;
   gameMode?: string;
+  overlayVisible: boolean;
+  overlayLocked: boolean;
   onStart: () => void;
   onStop: () => void;
   onRequestTab: () => void;
   onTriggerStrat: () => void;
+  onToggleOverlayVisible: () => void;
+  onToggleOverlayLocked: () => void;
   onTestTts: () => void;
   onOpenSettings: () => void;
 }
@@ -27,10 +34,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   status,
   gameTime,
   gameMode,
+  overlayVisible,
+  overlayLocked,
   onStart,
   onStop,
   onRequestTab,
   onTriggerStrat,
+  onToggleOverlayVisible,
+  onToggleOverlayLocked,
   onTestTts,
   onOpenSettings,
 }) => {
@@ -140,6 +151,38 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#161f33] hover:bg-[#1e2a45] disabled:opacity-40 border border-[#25314d] text-xs font-medium text-slate-200 transition"
         >
           <Zap className="w-3.5 h-3.5 text-cyan-300" /> Strat Now
+        </button>
+
+        <button
+          onClick={onToggleOverlayVisible}
+          title="Toggle In-Game Transparent Overlay"
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition ${
+            overlayVisible
+              ? "bg-[#c8aa6e]/20 border-[#c8aa6e]/60 text-[#f0e6d2]"
+              : "bg-[#161f33] hover:bg-[#1e2a45] border-[#25314d] text-slate-300"
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5 text-[#c8aa6e]" /> Overlay
+        </button>
+
+        <button
+          onClick={onToggleOverlayLocked}
+          title={
+            overlayLocked
+              ? "Overlay Locked (Click-Through). Click to Unlock & Drag."
+              : "Overlay Unlocked (Draggable). Click to Lock Click-Through."
+          }
+          className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium transition ${
+            overlayLocked
+              ? "bg-[#161f33] hover:bg-[#1e2a45] border-[#25314d] text-slate-300"
+              : "bg-amber-500/20 border-amber-400/60 text-amber-200"
+          }`}
+        >
+          {overlayLocked ? (
+            <Lock className="w-3.5 h-3.5" />
+          ) : (
+            <Unlock className="w-3.5 h-3.5" />
+          )}
         </button>
 
         <button

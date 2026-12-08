@@ -1,5 +1,12 @@
 import React from "react";
-import { Volume2, Sparkles, AlertTriangle, Flame, Info } from "lucide-react";
+import {
+  Volume2,
+  Sparkles,
+  AlertTriangle,
+  Flame,
+  Info,
+  Compass,
+} from "lucide-react";
 import type { StratCall } from "../types";
 
 interface StratFeedProps {
@@ -100,6 +107,13 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                 <p className="text-sm font-medium text-slate-100 leading-snug whitespace-pre-line">
                   {s.chat}
                 </p>
+
+                {s.buildHint && (
+                  <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#c8aa6e]/15 border border-[#c8aa6e]/40 text-xs text-[#f0e6d2]">
+                    <Compass className="w-3.5 h-3.5 text-[#c8aa6e] shrink-0" />
+                    <span>{s.buildHint}</span>
+                  </div>
+                )}
 
                 {s.tts && (
                   <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-300">

@@ -11,7 +11,7 @@ use capture::{capture_region, CaptureMode};
 use coach::{start_coaching, stop_coaching, SharedCoachState};
 use models::{AppConfig, UiBootstrapState};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 #[tauri::command]
 async fn get_initial_state(state: State<'_, Arc<SharedCoachState>>) -> Result<UiBootstrapState, String> {
@@ -36,13 +36,53 @@ async fn get_config(state: State<'_, Arc<SharedCoachState>>) -> Result<AppConfig
 
 #[tauri::command]
 async fn update_config(
+    app: AppHandle,
     config: AppConfig,
     state: State<'_, Arc<SharedCoachState>>,
 ) -> Result<AppConfig, String> {
     state.tts.set_enabled(config.tts_enabled);
     state.tts.set_rate(config.tts_rate);
+    if !config.overlay_enabled {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let _ = overlay.hide();
+        }
+    } else if state.status.read().await.running {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let _ = overlay.set_ignore_cursor_events(true);
+            let _ = overlay.set_always_on_top(true);
+            let _ = overlay.show();
+        }
+    }
     *state.config.write().await = config.clone();
     Ok(config)
+}
+
+#[tauri::command]
+async fn set_overlay_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        if visible {
+            let _ = overlay.set_ignore_cursor_events(true);
+            let _ = overlay.set_always_on_top(true);
+            overlay.show().map_err(|e| e.to_string())?;
+        } else {
+            overlay.hide().map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_overlay_locked(app: AppHandle, locked: bool) -> Result<(), String> {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        overlay
+            .set_ignore_cursor_events(locked)
+            .map_err(|e| e.to_string())?;
+        let _ = overlay.set_always_on_top(true);
+        if !locked {
+            let _ = overlay.show();
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -99,12 +139,31 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(shared)
+        .setup(|app| {
+            if let Some(overlay) = app.get_webview_window("overlay") {
+                let _ = overlay.set_ignore_cursor_events(true);
+                let _ = overlay.set_always_on_top(true);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+                    if let Some(overlay) = window.app_handle().get_webview_window("overlay") {
+                        let _ = overlay.close();
+                    }
+                    window.app_handle().exit(0);
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
             start_coach,
             stop_coach,
             get_config,
             update_config,
+            set_overlay_visible,
+            set_overlay_locked,
             request_tab_now,
             trigger_strat_now,
             test_tts,

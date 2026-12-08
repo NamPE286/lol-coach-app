@@ -21,6 +21,8 @@ pub struct StratLlmPayload {
     #[serde(default)]
     pub chat: String,
     #[serde(default)]
+    pub build_hint: String,
+    #[serde(default)]
     pub is_macro: bool,
     #[serde(default)]
     pub request_tab: bool,
@@ -353,12 +355,21 @@ pub fn build_strat_prompt(
             "You are NamPE15's ultra-fast League of Legends live coach for this entire match.\n\
 RULES:\n\
 1. Always write champion names as `Champ (InGameName)`. Keep all item names in ENGLISH.\n\
-2. Actively call out OPPORTUNITIES (dive/kill window, enemy jungler opposite side, free tower/plate, free Dragon/Baron, level 6/11/16 spike) AND dangers.\n\
-3. Reply STRICTLY as ONE raw JSON object (no markdown fences): \
-{\"priority\":\"info|opportunity|warn|danger\",\"tts\":\"...\",\"chat\":\"...\",\"is_macro\":false,\"request_tab\":false}\n\
-4. TTS RULES: Keep `tts` to 2-6 punchy ENGLISH words for fast action/opportunity (e.g. \"Take plate then recall\", \"Jungle bot, fight top\", \"Dive Rumble now\"). \
+2. NEVER repeat raw announcements LoL already displays/plays (NO \"Dragon spawned\", \"An enemy died\", \"Turret destroyed\", \"You leveled up\", or raw HP/gold readouts). ONLY output the NEXT tactical action/decision the game does NOT tell the player (e.g. \"Shove wave & take plate\", \"Rotate Dragon 4v3\", \"Back off bush & recall for Stridebreaker\").\n\
+3. Actively call out OPPORTUNITIES (dive/kill window, enemy jungler opposite side, free tower/plate, free Dragon/Baron, level 6/11/16 spike) AND dangers.\n\
+4. Reply STRICTLY as ONE raw JSON object (no markdown fences): \
+{\"priority\":\"info|opportunity|warn|danger\",\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"is_macro\":false,\"request_tab\":false}\n\
+5. SHOP RECOMMENDED DIRECTION (`build_hint`): Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop RECOMMENDED tab direction/tag + ENGLISH item name, e.g.:\n\
+   - \"Recommended -> Anti-AP (Magic Resist): Force of Nature\"\n\
+   - \"Recommended -> Anti-Healing: Mortal Reminder / Thornmail\"\n\
+   - \"Recommended -> Anti-Armor: Black Cleaver / Lord Dominik's Regards\"\n\
+   - \"Recommended -> Mobility / Waveclear: Stridebreaker / Dead Man's Plate\"\n\
+   - \"Recommended -> Survivability / Anti-Burst: Sterak's Gage / Zhonya's Hourglass\"\n\
+   - \"Recommended -> Crit / DPS: Phantom Dancer / Infinity Edge\"\n\
+   Leave `build_hint`: \"\" if no item guidance is needed on this tick.\n\
+6. TTS RULES: Keep `tts` to 2-6 punchy ENGLISH words for fast action/opportunity (e.g. \"Take plate then recall\", \"Jungle bot, fight top\", \"Dive Rumble now\"). \
 If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Check coach message\" while putting 1-3 ultra-short Vietnamese lines in `chat`.\n\
-5. Set `request_tab`:true ONLY when you specifically need objective timers/bounties/summoners from the scoreboard."
+7. Set `request_tab`:true ONLY when you specifically need objective timers/bounties/summoners from the scoreboard."
                 .to_string(),
         );
     }
@@ -491,6 +502,7 @@ pub fn parse_strat_response(raw: &str) -> StratLlmPayload {
         } else {
             short_chat
         },
+        build_hint: String::new(),
         is_macro: true,
         request_tab: false,
     }
@@ -545,9 +557,13 @@ mod tests {
 
     #[test]
     fn test_macro_forces_check_coach_message_tts() {
-        let raw = r#"{"priority":"warn","tts":"Build Force of Nature next","chat":"Lên Force of Nature chống 3 AP","is_macro":true,"request_tab":false}"#;
+        let raw = r#"{"priority":"warn","tts":"Build Force of Nature next","chat":"Lên Force of Nature chống 3 AP","build_hint":"Recommended -> Anti-AP (Magic Resist): Force of Nature","is_macro":true,"request_tab":false}"#;
         let parsed = parse_strat_response(raw);
         assert!(parsed.is_macro);
         assert_eq!(parsed.tts, "Check coach message");
+        assert_eq!(
+            parsed.build_hint,
+            "Recommended -> Anti-AP (Magic Resist): Force of Nature"
+        );
     }
 }

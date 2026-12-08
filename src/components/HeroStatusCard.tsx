@@ -1,16 +1,18 @@
 import React from "react";
-import { Coins, Heart, Eye, RefreshCw } from "lucide-react";
+import { Coins, Heart, Eye, RefreshCw, Compass } from "lucide-react";
 import type { MatchSnapshot, VisionInsight } from "../types";
 
 interface HeroStatusCardProps {
   snapshot: MatchSnapshot | null;
   lastMinimap: VisionInsight | null;
+  latestBuildHint?: string | null;
   onTestMinimap: () => void;
 }
 
 export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
   snapshot,
   lastMinimap,
+  latestBuildHint,
   onTestMinimap,
 }) => {
   const me = snapshot?.me;
@@ -99,6 +101,16 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
                 </span>
               )}
             </div>
+
+            {latestBuildHint && (
+              <div className="mt-3 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#c8aa6e]/10 border border-[#c8aa6e]/40 text-xs text-[#f0e6d2]">
+                <Compass className="w-4 h-4 text-[#c8aa6e] shrink-0" />
+                <span className="font-semibold text-[#c8aa6e]">
+                  Shop Recommended:
+                </span>
+                <span className="truncate">{latestBuildHint}</span>
+              </div>
+            )}
           </>
         ) : (
           <div className="py-6 text-center text-slate-400 text-sm">

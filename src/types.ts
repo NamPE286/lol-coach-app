@@ -7,6 +7,7 @@ export interface AppConfig {
   tabPromptIntervalSecs: number;
   ttsEnabled: boolean;
   visionEnabled: boolean;
+  overlayEnabled: boolean;
   ttsRate: number;
 }
 
@@ -83,6 +84,7 @@ export interface StratCall {
   priority: "info" | "opportunity" | "warn" | "danger" | string;
   tts: string;
   chat: string;
+  buildHint?: string | null;
   isMacro: boolean;
   latencyMs: number;
   conversationId?: string | null;
@@ -116,5 +118,6 @@ export interface UiBootstrapState {
   strats: StratCall[];
   lastMinimap: VisionInsight | null;
   lastTab: VisionInsight | null;
+  latestBuildHint?: string | null;
   summary: MatchSummary | null;
 }

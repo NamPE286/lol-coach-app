@@ -29,6 +29,7 @@ const DEFAULT_CONFIG: AppConfig = {
   tabPromptIntervalSecs: 75,
   ttsEnabled: true,
   visionEnabled: true,
+  overlayEnabled: true,
   ttsRate: 2,
 };
 
@@ -46,7 +47,10 @@ export function App() {
   const [strats, setStrats] = useState<StratCall[]>([]);
   const [lastMinimap, setLastMinimap] = useState<VisionInsight | null>(null);
   const [lastTab, setLastTab] = useState<VisionInsight | null>(null);
+  const [latestBuildHint, setLatestBuildHint] = useState<string | null>(null);
   const [summary, setSummary] = useState<MatchSummary | null>(null);
+  const [overlayVisible, setOverlayVisible] = useState(false);
+  const [overlayLocked, setOverlayLocked] = useState(true);
   const [showSummary, setShowSummary] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
 
@@ -60,7 +64,9 @@ export function App() {
         setStrats(boot.strats);
         setLastMinimap(boot.lastMinimap);
         setLastTab(boot.lastTab);
+        setLatestBuildHint(boot.latestBuildHint ?? null);
         setSummary(boot.summary);
+        setOverlayVisible(boot.status.running && boot.config.overlayEnabled);
       })
       .catch(() => {});
 
@@ -77,6 +83,9 @@ export function App() {
     }).then((u) => unlisteners.push(u));
     listen<StratCall>("lol:strat", (e) => {
       setStrats((prev) => [e.payload, ...prev.slice(0, 59)]);
+      if (e.payload.buildHint) {
+        setLatestBuildHint(e.payload.buildHint);
+      }
     }).then((u) => unlisteners.push(u));
     listen<VisionInsight>("lol:vision", (e) => {
       if (e.payload.kind === "tab") {
@@ -97,10 +106,29 @@ export function App() {
 
   const handleStart = async () => {
     await invoke("start_coach");
+    if (config.overlayEnabled) {
+      setOverlayVisible(true);
+      setOverlayLocked(true);
+    }
   };
 
   const handleStop = async () => {
     await invoke("stop_coach");
+    setOverlayVisible(false);
+  };
+
+  const handleToggleOverlayVisible = async () => {
+    const next = !overlayVisible;
+    await invoke("set_overlay_visible", { visible: next });
+    setOverlayVisible(next);
+    if (next) setOverlayLocked(true);
+  };
+
+  const handleToggleOverlayLocked = async () => {
+    const next = !overlayLocked;
+    await invoke("set_overlay_locked", { locked: next });
+    setOverlayLocked(next);
+    if (!next) setOverlayVisible(true);
   };
 
   const handleRequestTab = async () => {
@@ -150,10 +178,14 @@ export function App() {
         status={status}
         gameTime={snapshot?.gameTime}
         gameMode={snapshot?.gameMode}
+        overlayVisible={overlayVisible}
+        overlayLocked={overlayLocked}
         onStart={handleStart}
         onStop={handleStop}
         onRequestTab={handleRequestTab}
         onTriggerStrat={handleTriggerStrat}
+        onToggleOverlayVisible={handleToggleOverlayVisible}
+        onToggleOverlayLocked={handleToggleOverlayLocked}
         onTestTts={handleTestTts}
         onOpenSettings={() => setShowSettings(true)}
       />
@@ -184,6 +216,7 @@ export function App() {
           <HeroStatusCard
             snapshot={snapshot}
             lastMinimap={lastMinimap}
+            latestBuildHint={latestBuildHint}
             onTestMinimap={handleTestMinimap}
           />
           <StratFeed strats={strats} conversationId={status.conversationId} />

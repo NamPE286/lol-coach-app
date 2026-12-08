@@ -11,6 +11,7 @@ pub struct AppConfig {
     pub tab_prompt_interval_secs: u64,
     pub tts_enabled: bool,
     pub vision_enabled: bool,
+    pub overlay_enabled: bool,
     pub tts_rate: i32,
 }
 
@@ -25,6 +26,7 @@ impl Default for AppConfig {
             tab_prompt_interval_secs: 75,
             tts_enabled: true,
             vision_enabled: true,
+            overlay_enabled: true,
             tts_rate: 2,
         }
     }
@@ -263,6 +265,7 @@ pub struct StratCall {
     pub priority: String, // "info" | "opportunity" | "warn" | "danger"
     pub tts: String,
     pub chat: String,
+    pub build_hint: Option<String>,
     pub is_macro: bool,
     pub latency_ms: u64,
     pub conversation_id: Option<String>,
@@ -316,5 +319,6 @@ pub struct UiBootstrapState {
     pub strats: Vec<StratCall>,
     pub last_minimap: Option<VisionInsight>,
     pub last_tab: Option<VisionInsight>,
+    pub latest_build_hint: Option<String>,
     pub summary: Option<MatchSummary>,
 }

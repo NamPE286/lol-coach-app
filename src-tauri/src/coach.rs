@@ -13,7 +13,7 @@ use crate::tts::TtsEngine;
 use chrono::Local;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, RwLock};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -32,6 +32,7 @@ pub struct SharedCoachState {
     pub strats: RwLock<Vec<StratCall>>,
     pub last_minimap: RwLock<Option<VisionInsight>>,
     pub last_tab: RwLock<Option<VisionInsight>>,
+    pub latest_build_hint: RwLock<Option<String>>,
     pub summary: RwLock<Option<MatchSummary>>,
     pub tts: TtsEngine,
     pub tab_trigger: RwLock<Option<Arc<TabTrigger>>>,
@@ -51,6 +52,7 @@ impl SharedCoachState {
             strats: RwLock::new(Vec::new()),
             last_minimap: RwLock::new(None),
             last_tab: RwLock::new(None),
+            latest_build_hint: RwLock::new(None),
             summary: RwLock::new(None),
             tts,
             tab_trigger: RwLock::new(None),
@@ -68,6 +70,7 @@ impl SharedCoachState {
             strats: self.strats.read().await.clone(),
             last_minimap: self.last_minimap.read().await.clone(),
             last_tab: self.last_tab.read().await.clone(),
+            latest_build_hint: self.latest_build_hint.read().await.clone(),
             summary: self.summary.read().await.clone(),
         }
     }
@@ -82,6 +85,15 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         let st = state.status.read().await;
         if st.running {
             return Ok(());
+        }
+    }
+
+    let overlay_on = state.config.read().await.overlay_enabled;
+    if overlay_on {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let _ = overlay.set_ignore_cursor_events(true);
+            let _ = overlay.set_always_on_top(true);
+            let _ = overlay.show();
         }
     }
 
@@ -148,6 +160,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         *state_api.summary.write().await = None;
                         *state_api.last_minimap.write().await = None;
                         *state_api.last_tab.write().await = None;
+                        *state_api.latest_build_hint.write().await = None;
                         last_tab_prompt = Instant::now();
 
                         {
@@ -169,10 +182,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         // Immediate local TTS reflex for critical HP / Gold / EnemyDown
                         for ev in &new_events {
                             if ev.kind == "LowHpDanger" {
-                                state_api.tts.speak_async(
-                                    format!("Low HP {} percent, recall", snap.hp_pct),
-                                    true,
-                                );
+                                state_api.tts.speak_async("Back off, recall now", true);
                             } else if ev.kind == "HighGoldRecall" {
                                 state_api.tts.speak_async(
                                     format!("Recall, {} gold", snap.current_gold),
@@ -552,6 +562,14 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
                         }
                     }
 
+                    let clean_hint = parsed.build_hint.trim().to_string();
+                    let build_hint_opt = if clean_hint.is_empty() {
+                        None
+                    } else {
+                        *state_strat.latest_build_hint.write().await = Some(clean_hint.clone());
+                        Some(clean_hint)
+                    };
+
                     let call = StratCall {
                         id: Uuid::new_v4().to_string(),
                         game_time: snap.game_time.clone(),
@@ -560,6 +578,7 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
                         priority: parsed.priority,
                         tts: parsed.tts,
                         chat: parsed.chat,
+                        build_hint: build_hint_opt,
                         is_macro: parsed.is_macro,
                         latency_ms: turn.latency_ms,
                         conversation_id: saved_cid.clone(),
@@ -605,6 +624,9 @@ Write a concise, structured post-game review in Vietnamese (always `Champ (InGam
 }
 
 pub async fn stop_coaching(app: AppHandle, state: Arc<SharedCoachState>) {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.hide();
+    }
     {
         let mut st = state.status.write().await;
         st.running = false;

@@ -144,7 +144,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-4 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
               <input
                 type="checkbox"
@@ -154,7 +154,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 className="accent-[#c8aa6e]"
               />
-              Enable TTS Callouts (No Beeps)
+              Enable TTS (No Beeps)
             </label>
 
             <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
@@ -166,7 +166,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 className="accent-[#c8aa6e]"
               />
-              Enable Minimap 1/4 + TAB Vision
+              Minimap 1/4 + TAB Vision
+            </label>
+
+            <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.overlayEnabled}
+                onChange={(e) =>
+                  setForm({ ...form, overlayEnabled: e.target.checked })
+                }
+                className="accent-[#c8aa6e]"
+              />
+              In-Game Overlay
             </label>
           </div>
         </div>
