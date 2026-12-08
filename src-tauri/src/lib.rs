@@ -52,6 +52,7 @@ async fn update_config(
     }
     if !config.overlay_enabled {
         state.overlay_manual_show.store(false, Ordering::Relaxed);
+        state.overlay_peek_until_ms.store(0, Ordering::Relaxed);
         if let Some(overlay) = app.get_webview_window("overlay") {
             let _ = overlay.hide();
         }
@@ -82,6 +83,8 @@ async fn update_config(
                 .map(|tt| tt.is_tab_held())
                 .unwrap_or(false);
             let lol_minimized = lol_win.found && lol_win.is_minimized;
+            let peek_active =
+                input::now_epoch_ms() < state.overlay_peek_until_ms.load(Ordering::Relaxed);
             let should_show = coach::compute_overlay_should_show(
                 config.overlay_enabled,
                 locked,
@@ -89,6 +92,7 @@ async fn update_config(
                 true,
                 lol_minimized,
                 tab_held,
+                peek_active,
             );
             window_tracker::position_overlay_for_lol(
                 &overlay,
@@ -131,6 +135,7 @@ async fn set_overlay_visible(
                 window_tracker::apply_overlay_win32_style(&overlay, locked, true);
             }
         } else {
+            state.overlay_peek_until_ms.store(0, Ordering::Relaxed);
             overlay.hide().map_err(|e| e.to_string())?;
         }
     }
@@ -178,6 +183,8 @@ async fn set_overlay_locked(
             .as_ref()
             .map(|tt| tt.is_tab_held())
             .unwrap_or(false);
+        let peek_active =
+            input::now_epoch_ms() < state.overlay_peek_until_ms.load(Ordering::Relaxed);
         coach::compute_overlay_should_show(
             overlay_enabled,
             true,
@@ -185,6 +192,7 @@ async fn set_overlay_locked(
             in_game,
             lol_minimized,
             tab_held,
+            peek_active,
         )
     };
 

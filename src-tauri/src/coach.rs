@@ -22,7 +22,7 @@ use chrono::Local;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
 };
 use std::time::{Duration, Instant};
@@ -56,6 +56,7 @@ pub struct SharedCoachState {
     pub overlay_locked: Arc<AtomicBool>,
     pub overlay_manual_show: Arc<AtomicBool>,
     pub overlay_custom_position: Arc<AtomicBool>,
+    pub overlay_peek_until_ms: Arc<AtomicU64>,
     pub tab_trigger: RwLock<Option<Arc<TabTrigger>>>,
     pub strat_tx: RwLock<Option<mpsc::UnboundedSender<StratSignal>>>,
     pub worker_handles: RwLock<Vec<JoinHandle<()>>>,
@@ -88,6 +89,7 @@ impl SharedCoachState {
             overlay_locked: Arc::new(AtomicBool::new(true)),
             overlay_manual_show: Arc::new(AtomicBool::new(false)),
             overlay_custom_position: Arc::new(AtomicBool::new(false)),
+            overlay_peek_until_ms: Arc::new(AtomicU64::new(0)),
             tab_trigger: RwLock::new(None),
             strat_tx: RwLock::new(None),
             worker_handles: RwLock::new(Vec::new()),
@@ -282,11 +284,12 @@ pub fn compute_overlay_should_show(
     in_game: bool,
     lol_minimized: bool,
     tab_held: bool,
+    peek_active: bool,
 ) -> bool {
     if !locked || manual_show {
         return true;
     }
-    overlay_enabled && in_game && !lol_minimized && tab_held
+    overlay_enabled && in_game && !lol_minimized && (tab_held || peek_active)
 }
 
 fn emit_status(app: &AppHandle, status: &EngineStatus) {
@@ -414,6 +417,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         *state_api.last_tab.write().await = None;
                         *state_api.latest_build_hint.write().await = None;
                         state_api.build_path.write().await.clear();
+                        state_api.overlay_peek_until_ms.store(0, Ordering::Relaxed);
                         let _ = app_api.emit("lol:build_path", Vec::<BuildPathItem>::new());
                         last_tab_prompt = Instant::now();
                         last_checkpoint_secs = 0;
@@ -441,11 +445,13 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         });
                     }
 
-                    // Pre-position overlay silently for TAB-safe left gutter, and show ONLY when TAB is held (or unlocked/pinned)
+                    // Pre-position overlay silently for TAB-safe left gutter, and show ONLY when TAB is held, peaking new quest, or unlocked/pinned
                     let locked = state_api.overlay_locked.load(Ordering::Relaxed);
                     let manual_show = state_api.overlay_manual_show.load(Ordering::Relaxed);
                     let custom_pos = state_api.overlay_custom_position.load(Ordering::Relaxed);
                     let tab_held = tab_trigger_api.is_tab_held();
+                    let peek_active =
+                        now_epoch_ms() < state_api.overlay_peek_until_ms.load(Ordering::Relaxed);
                     let lol_minimized = last_lol_win
                         .as_ref()
                         .map(|w| w.found && w.is_minimized)
@@ -457,6 +463,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         true,
                         lol_minimized,
                         tab_held,
+                        peek_active,
                     );
                     let mut overlay_vis_state = state_api.status.read().await.overlay_visible;
                     if let Some(overlay) = app_api.get_webview_window("overlay") {
@@ -618,6 +625,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         tab_trigger_api.disarm();
                         tab_trigger_api.reset_capture_history();
                         tab_trigger_api.reset_action_state();
+                        state_api.overlay_peek_until_ms.store(0, Ordering::Relaxed);
                         let locked = state_api.overlay_locked.load(Ordering::Relaxed);
                         let manual_show = state_api.overlay_manual_show.load(Ordering::Relaxed);
                         if locked && !manual_show {
@@ -775,6 +783,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 .as_ref()
                 .map(|w| w.found && w.is_minimized)
                 .unwrap_or(false);
+            let peek_active =
+                now_epoch_ms() < state_tab_ov.overlay_peek_until_ms.load(Ordering::Relaxed);
             let should_show = compute_overlay_should_show(
                 overlay_enabled,
                 locked,
@@ -782,6 +792,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 in_game,
                 lol_minimized,
                 held,
+                peek_active,
             );
             if let Some(overlay) = app_tab_ov.get_webview_window("overlay") {
                 if should_show {
@@ -1543,8 +1554,87 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         }
                         log.clone()
                     };
+                    let is_pending_call = call.status == "pending";
                     let _ = app_strat.emit("lol:strat", call);
                     let _ = app_strat.emit("lol:strats_sync", synced_list);
+
+                    // Briefly auto-peek overlay for 5s when a new pending quest arrives (even without holding TAB)
+                    if is_pending_call && cfg.overlay_enabled {
+                        let peek_ms: u64 = 5_000;
+                        let expires_at = now_epoch_ms() + peek_ms;
+                        state_strat
+                            .overlay_peek_until_ms
+                            .store(expires_at, Ordering::Relaxed);
+
+                        let locked = state_strat.overlay_locked.load(Ordering::Relaxed);
+                        let custom_pos =
+                            state_strat.overlay_custom_position.load(Ordering::Relaxed);
+                        let lol_win = state_strat.status.read().await.lol_window.clone();
+                        let lol_minimized = lol_win
+                            .as_ref()
+                            .map(|w| w.found && w.is_minimized)
+                            .unwrap_or(false);
+                        if !lol_minimized {
+                            if let Some(overlay) = app_strat.get_webview_window("overlay") {
+                                if let Some(ref w) = lol_win {
+                                    position_overlay_for_lol(&overlay, w, locked, custom_pos, true);
+                                } else {
+                                    apply_overlay_win32_style(&overlay, locked, true);
+                                }
+                            }
+                            let mut st = state_strat.status.write().await;
+                            if !st.overlay_visible {
+                                st.overlay_visible = true;
+                                emit_status(&app_strat, &st);
+                            }
+                        }
+
+                        let app_peek = app_strat.clone();
+                        let state_peek = state_strat.clone();
+                        let tt_peek = tab_trigger_strat.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(peek_ms + 60)).await;
+                            if !state_peek.status.read().await.running {
+                                return;
+                            }
+                            let peek_active = now_epoch_ms()
+                                < state_peek.overlay_peek_until_ms.load(Ordering::Relaxed);
+                            let overlay_enabled = state_peek.config.read().await.overlay_enabled;
+                            let locked = state_peek.overlay_locked.load(Ordering::Relaxed);
+                            let manual_show =
+                                state_peek.overlay_manual_show.load(Ordering::Relaxed);
+                            let tab_held = tt_peek.is_tab_held();
+                            let (in_game, lol_minimized) = {
+                                let st = state_peek.status.read().await;
+                                (
+                                    st.phase == "in_game",
+                                    st.lol_window
+                                        .as_ref()
+                                        .map(|w| w.found && w.is_minimized)
+                                        .unwrap_or(false),
+                                )
+                            };
+                            let should_show = compute_overlay_should_show(
+                                overlay_enabled,
+                                locked,
+                                manual_show,
+                                in_game,
+                                lol_minimized,
+                                tab_held,
+                                peek_active,
+                            );
+                            if !should_show {
+                                if let Some(overlay) = app_peek.get_webview_window("overlay") {
+                                    let _ = overlay.hide();
+                                }
+                                let mut st = state_peek.status.write().await;
+                                if st.overlay_visible {
+                                    st.overlay_visible = false;
+                                    emit_status(&app_peek, &st);
+                                }
+                            }
+                        });
+                    }
                 }
                 Err(e) => {
                     // Respawn cleanly on next turn using saved conversation_id
@@ -1839,20 +1929,22 @@ mod tests {
 
     #[test]
     fn test_compute_overlay_should_show_tab_only_and_move_mode() {
-        // Locked & not manually pinned: show ONLY when overlay enabled, in game, not minimized, TAB held
-        assert!(!compute_overlay_should_show(true, true, false, true, false, false));
-        assert!(compute_overlay_should_show(true, true, false, true, false, true));
-        assert!(!compute_overlay_should_show(true, true, false, true, true, true));
-        assert!(!compute_overlay_should_show(true, true, false, false, false, true));
-        assert!(!compute_overlay_should_show(false, true, false, true, false, true));
+        // Locked & not manually pinned: show ONLY when TAB held OR new-quest peek active
+        assert!(!compute_overlay_should_show(true, true, false, true, false, false, false));
+        assert!(compute_overlay_should_show(true, true, false, true, false, true, false));
+        assert!(compute_overlay_should_show(true, true, false, true, false, false, true));
+        assert!(!compute_overlay_should_show(true, true, false, true, true, true, true));
+        assert!(!compute_overlay_should_show(true, true, false, false, false, true, true));
+        assert!(!compute_overlay_should_show(false, true, false, true, false, true, true));
         // Move mode (!locked) or manual pin always shows
-        assert!(compute_overlay_should_show(false, false, false, false, false, false));
-        assert!(compute_overlay_should_show(true, true, true, true, false, false));
+        assert!(compute_overlay_should_show(false, false, false, false, false, false, false));
+        assert!(compute_overlay_should_show(true, true, true, true, false, false, false));
     }
 }
 
 pub async fn stop_coaching(app: AppHandle, state: Arc<SharedCoachState>) {
     state.overlay_manual_show.store(false, Ordering::Relaxed);
+    state.overlay_peek_until_ms.store(0, Ordering::Relaxed);
     if let Some(overlay) = app.get_webview_window("overlay") {
         let _ = overlay.hide();
     }

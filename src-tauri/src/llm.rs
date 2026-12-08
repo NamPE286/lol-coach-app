@@ -1144,6 +1144,16 @@ pub async fn generate_post_match_insight(
 ) -> Result<(Option<PostMatchInsight>, String, u64), String> {
     let started = Instant::now();
     let prompt = build_post_match_dossier_prompt(summary, vision_notes, ui_lang, game_lang);
+    let effort = if model.contains("xhigh") {
+        "xhigh"
+    } else if model.contains("high") {
+        "high"
+    } else if model.contains("low") {
+        "low"
+    } else {
+        "medium"
+    };
+    let timeout_secs = if effort == "xhigh" { 150 } else { 90 };
 
     let mut cmd = Command::new("agy");
     cmd.arg("-p")
@@ -1151,7 +1161,7 @@ pub async fn generate_post_match_insight(
         .arg("--model")
         .arg(model)
         .arg("--effort")
-        .arg("medium")
+        .arg(effort)
         .arg("--output-format")
         .arg("json")
         .arg("--disable-slash-commands")
@@ -1163,9 +1173,9 @@ pub async fn generate_post_match_insight(
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let output = tokio::time::timeout(Duration::from_secs(90), cmd.output())
+    let output = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
         .await
-        .map_err(|_| "Post-match insight agy call timed out (90s)".to_string())?
+        .map_err(|_| format!("Post-match insight agy call timed out ({timeout_secs}s)"))?
         .map_err(|e| format!("Failed to run post-match insight agy: {e}"))?;
 
     if !output.status.success() {

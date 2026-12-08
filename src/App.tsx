@@ -26,7 +26,7 @@ const DEFAULT_CONFIG: AppConfig = {
   playerName: "NamPE15",
   stratModel: "gemini-4-hydrogen-low",
   visionModel: "gemini-4-hydrogen-low",
-  insightModel: "gemini-4-carbon-high",
+  insightModel: "gemini-4-neon-xhigh",
   periodicStratSecs: 15,
   minimapIntervalSecs: 8,
   tabPromptIntervalSecs: 75,

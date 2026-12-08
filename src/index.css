@@ -202,6 +202,12 @@
       rgba(1, 10, 19, 0.72) 10%
     );
   }
+
+  .hex-overlay-surface {
+    background: linear-gradient(180deg, rgba(6, 16, 32, 0.92) 0%, rgba(1, 10, 19, 0.95) 100%);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
 }
 
 html.overlay-mode,

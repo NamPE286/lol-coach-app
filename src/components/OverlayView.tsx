@@ -137,25 +137,25 @@ export const OverlayView: React.FC = () => {
     switch (priority) {
       case "danger":
         return {
-          wrap: "border-[#D13639]/80 border-l-[3px] border-l-[#D13639] bg-[#1D080C]/92",
+          wrap: "border-[#D13639]/80 border-l-[3px] border-l-[#D13639] bg-[#1D080C]/95",
           impBadge: "bg-[#3B1016] text-[#FFD0D2] border-[#D13639]",
           icon: <Flame className="w-3 h-3 text-[#D13639] shrink-0" />,
         };
       case "opportunity":
         return {
-          wrap: "border-[#0AC8B9]/75 border-l-[3px] border-l-[#0AC8B9] bg-[#061C24]/92",
+          wrap: "border-[#0AC8B9]/75 border-l-[3px] border-l-[#0AC8B9] bg-[#061C24]/95",
           impBadge: "bg-[#07262B] text-[#CDFAFA] border-[#0AC8B9]",
           icon: <Sparkles className="w-3 h-3 text-[#0AC8B9] shrink-0" />,
         };
       case "warn":
         return {
-          wrap: "border-[#C89B3C]/80 border-l-[3px] border-l-[#C89B3C] bg-[#1B1406]/92",
+          wrap: "border-[#C89B3C]/80 border-l-[3px] border-l-[#C89B3C] bg-[#1B1406]/95",
           impBadge: "bg-[#2A1F0B] text-[#F0E6D2] border-[#C89B3C]",
           icon: <AlertTriangle className="w-3 h-3 text-[#C89B3C] shrink-0" />,
         };
       default:
         return {
-          wrap: "border-[#785A28]/80 border-l-[3px] border-l-[#C8AA6E] bg-[#091428]/92",
+          wrap: "border-[#785A28]/80 border-l-[3px] border-l-[#C8AA6E] bg-[#091428]/95",
           impBadge: "bg-[#010A13] text-[#C8AA6E] border-[#785A28]",
           icon: <Info className="w-3 h-3 text-[#C8AA6E] shrink-0" />,
         };
@@ -167,7 +167,7 @@ export const OverlayView: React.FC = () => {
       {/* Frosted High-Contrast Hextech Overlay Container (TAB-Only Left Gutter) */}
       <div
         onMouseDown={handleStartDrag}
-        className={`flex flex-col gap-1.5 rounded-[3px] p-1.5 bg-[#010A13]/88 backdrop-blur-md shadow-[0_10px_28px_rgba(0,0,0,0.92)] transition ${
+        className={`flex flex-col gap-1.5 rounded-[3px] p-1.5 bg-[#010A13]/95 hex-overlay-surface shadow-[0_10px_28px_rgba(0,0,0,0.92)] transition ${
           !overlayLocked
             ? "border-2 border-dashed border-[#C89B3C] cursor-move"
             : "border border-[#785A28]/90"

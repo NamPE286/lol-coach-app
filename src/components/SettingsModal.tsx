@@ -46,13 +46,14 @@ const AVAILABLE_MODELS = [
 ];
 
 const INSIGHT_MODELS = [
-  { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High · Recommended)" },
-  { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)" },
-  { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
+  { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh · Recommended)" },
+  { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)" },
   { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
-  { id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" },
-  { id: "claude-sonnet-5-5-medium", label: "Claude Sonnet 5.5 (Medium)" },
+  { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
+  { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)" },
+  { id: "gemini-4-hydrogen-xhigh", label: "Gemini 4 Hydrogen (XHigh)" },
   { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
+  { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -301,7 +302,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Post-Match AI Insight Model
             </label>
             <select
-              value={form.insightModel || "gemini-4-carbon-high"}
+              value={form.insightModel || "gemini-4-neon-xhigh"}
               onChange={(e) =>
                 setForm({ ...form, insightModel: e.target.value })
               }

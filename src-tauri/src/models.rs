@@ -62,7 +62,7 @@ fn default_detected_game_lang() -> String {
 }
 
 fn default_insight_model() -> String {
-    "gemini-4-carbon-high".to_string()
+    "gemini-4-neon-xhigh".to_string()
 }
 
 impl Default for AppConfig {

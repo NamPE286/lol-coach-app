@@ -185,7 +185,7 @@ export const BuildPathGrid: React.FC<BuildPathGridProps> = ({
 
   return (
     <div
-      className={`rounded-[2px] border border-[#785A28]/85 bg-[#050E1C]/92 ${
+      className={`rounded-[2px] border border-[#785A28]/85 bg-[#050E1C]/95 ${
         compact ? "p-1.5" : "p-2.5"
       }`}
     >
