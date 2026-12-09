@@ -427,13 +427,13 @@ pub fn build_strat_prompt(
 
         let tts_rule = if tts_lang.eq_ignore_ascii_case("vi") {
             format!(
-                "6. TTS & CHAT RULES: ALWAYS write a calm 5-14 word VIETNAMESE spoken summary of this new quest/macro hint in `tts` (e.g. \"Cân nhắc đẩy lính tạo ưu tiên rồi kiểm soát mục tiêu\", \"Có thể về tiêu vàng trước khi xoay ra mục tiêu\"). NEVER output placeholder text like \"Xem tin nhắn coach\" or \"Check coach message\". \
-Put 1-3 short {chat_lang} lines in `chat` presenting strategic options/trade-offs."
+                "6. TTS & CHAT RULES: ALWAYS write a calm 5-12 word VIETNAMESE spoken summary in `tts` (e.g. \"Cân nhắc đẩy lính tạo ưu tiên rồi kiểm soát mục tiêu\", \"Có thể về tiêu vàng trước khi xoay ra mục tiêu\"). NEVER output placeholder text like \"Xem tin nhắn coach\" or \"Check coach message\". \
+Keep `chat` as ONE ultra-short {chat_lang} line (<= 14 words, <= 85 characters) for the compact in-game quest card — crisp, scannable, NO multi-sentence paragraphs."
             )
         } else {
             format!(
-                "6. TTS & CHAT RULES: ALWAYS write a calm 5-14 word ENGLISH spoken summary of this new quest/macro hint in `tts` (e.g. \"Consider wave priority before resetting or rotating\", \"Options: side-lane pressure or early objective setup\"). NEVER output placeholder text like \"Check coach message\" or \"Xem tin nhắn coach\". \
-Put 1-3 short {chat_lang} lines in `chat` presenting strategic options/trade-offs."
+                "6. TTS & CHAT RULES: ALWAYS write a calm 5-12 word ENGLISH spoken summary in `tts` (e.g. \"Consider wave priority before resetting or rotating\", \"Options: side-lane pressure or early objective setup\"). NEVER output placeholder text like \"Check coach message\" or \"Xem tin nhắn coach\". \
+Keep `chat` as ONE ultra-short {chat_lang} line (<= 14 words, <= 85 characters) for the compact in-game quest card — crisp, scannable, NO multi-sentence paragraphs."
             )
         };
 
@@ -601,10 +601,31 @@ RULES:\n\
     let is_match_start =
         trigger.contains("MatchStart") || is_loading_prep || (is_first_turn && snap.game_time_secs <= 45);
     if is_match_start {
-        let starter_hint_example = if game_lang.eq_ignore_ascii_case("vi") {
-            "e.g. \"Khuyên dùng (500g): Khiên Doran hoặc Kiếm Doran + Bình Máu + Mắt Vật Tổ\""
+        let is_jungle = snap
+            .me
+            .as_ref()
+            .map(|m| m.position.eq_ignore_ascii_case("JUNGLE"))
+            .unwrap_or(false);
+        let starter_hint_example = match (game_lang.eq_ignore_ascii_case("vi"), is_jungle) {
+            (true, true) => {
+                "e.g. \"Khuyên dùng (500g): Linh Hồn Phong Khuyển (hoặc Hỏa Khuyển / Thổ Khuyển) + Bình Máu + Mắt Vật Tổ\""
+            }
+            (false, true) => {
+                "e.g. \"Recommended (500g): Gustwalker Hatchling (or Scorchclaw Pup / Mosstomper Seedling) + Health Potion + Stealth Ward\""
+            }
+            (true, false) => {
+                "e.g. \"Khuyên dùng (500g): Khiên Doran hoặc Kiếm Doran + Bình Máu + Mắt Vật Tổ\""
+            }
+            (false, false) => {
+                "e.g. \"Recommended (500g): Doran's Shield or Doran's Blade + Health Potion + Stealth Ward\""
+            }
+        };
+        let jungle_partner_rule = if is_jungle {
+            "- MANDATORY JUNGLE PARTNER (COMPANION): Choose the best Jungle Pet for the 5v5 matchup — \
+Gustwalker Hatchling (`Linh Hồn Phong Khuyển`, tempo/movespeed), Scorchclaw Pup (`Linh Hồn Hỏa Khuyển`, damage/slow), or Mosstomper Seedling (`Linh Hồn Thổ Khuyển`, shield/tenacity). \
+Name the chosen Jungle Partner explicitly in `build_hint`, `tts`, and `chat`, plus early clear direction."
         } else {
-            "e.g. \"Recommended (500g): Doran's Shield or Doran's Blade + Health Potion + Stealth Ward\""
+            "- JUNGLE ROLE CHECK: If the player's champion is playing Jungle (even if role label is empty on loading screen), ALWAYS recommend a Jungle Partner (`Linh Hồn Phong Khuyển` / `Linh Hồn Hỏa Khuyển` / `Linh Hồn Thổ Khuyển` or `Gustwalker Hatchling` / `Scorchclaw Pup` / `Mosstomper Seedling`) + Health Potion + Stealth Ward in `build_hint` and `tts`."
         };
         let phase_note = if is_loading_prep {
             "The match is currently on the LOADING SCREEN. Complete your 5v5 macro prep NOW so fountain starter options, 6-item situational build path, and early macro gameplan are ready at 00:00."
@@ -614,12 +635,13 @@ RULES:\n\
         parts.push(format!(
             "MATCH_START_BRIEFING (PRE-GAME MACRO PREP):\n\
 {phase_note}\n\
-Analyze BOTH 5v5 team compositions (ALLIES vs ENEMIES), your lane matchup, and starting `Gold`.\n\
+Analyze BOTH 5v5 team compositions (ALLIES vs ENEMIES), your lane/jungle matchup, and starting `Gold`.\n\
 - `priority`: \"info\" or \"opportunity\" (\"warn\" if unfavorable matchup), `importance`: 5, `is_macro`: false.\n\
-- `build_hint`: Starter item options + trinket for fountain ({starter_hint_example}).\n\
+{jungle_partner_rule}\n\
+- `build_hint`: Starter item/Jungle Partner options + trinket for fountain ({starter_hint_example}).\n\
 - `build_path`: Full 5-6 COMPLETED/MAJOR items situational roadmap tailored to the enemy team comp.\n\
-- `tts`: Calm 6-15 words naming starter item option(s) + high-level early lane/wave gameplan (NO level-spike or micro combat alerts).\n\
-- `chat`: 3 compact lines: (1) 5v5 Win Condition & Matchup, (2) Starter Options, (3) Early Wave & Tempo Plan."
+- `tts`: Calm 6-14 words naming starter item/Jungle Partner option(s) + high-level early gameplan (NO level-spike or micro combat alerts).\n\
+- `chat`: At most 2 ultra-short lines (<= 100 characters total): (1) Starter/Pet + Matchup, (2) Early wave/clear plan."
         ));
     }
 
@@ -1532,5 +1554,75 @@ mod tests {
         assert_eq!(effort_for_model("gemini-4-hydrogen-low"), "low");
         assert_eq!(effort_for_model("gemini-pro-orchestrator"), "low");
         assert!(default_agy_models().len() >= 15);
+    }
+
+    #[test]
+    fn test_jungle_match_start_prompt_recommends_partner() {
+        let jg = crate::models::PlayerSnapshot {
+            in_game_name: "NamPE15".into(),
+            champion: "LeeSin".into(),
+            display_label: "LeeSin (NamPE15)".into(),
+            team: "ORDER".into(),
+            is_ally: true,
+            is_me: true,
+            position: "JUNGLE".into(),
+            level: 1,
+            kills: 0,
+            deaths: 0,
+            assists: 0,
+            cs: 0,
+            is_dead: false,
+            respawn_secs: 0,
+            items: vec![],
+        };
+        let snap = MatchSnapshot {
+            in_game: true,
+            game_time_secs: 2,
+            game_time: "00:02".into(),
+            game_mode: "CLASSIC".into(),
+            me: Some(jg.clone()),
+            current_hp: 645,
+            max_hp: 645,
+            hp_pct: 100,
+            current_gold: 500,
+            allies: vec![jg],
+            enemies: vec![],
+            recent_objectives: vec![],
+        };
+
+        let prompt_vi = build_strat_prompt(
+            true,
+            "MatchStart",
+            &snap,
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            "vi",
+            "vi",
+            "vi",
+        );
+        assert!(prompt_vi.contains("MANDATORY JUNGLE PARTNER"));
+        assert!(prompt_vi.contains("Linh Hồn Phong Khuyển"));
+        assert!(prompt_vi.contains("Linh Hồn Hỏa Khuyển"));
+        assert!(prompt_vi.contains("Linh Hồn Thổ Khuyển"));
+
+        let prompt_en = build_strat_prompt(
+            true,
+            "MatchStart",
+            &snap,
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            "en",
+            "en",
+            "en",
+        );
+        assert!(prompt_en.contains("Gustwalker Hatchling"));
+        assert!(prompt_en.contains("Scorchclaw Pup"));
+        assert!(prompt_en.contains("Mosstomper Seedling"));
     }
 }

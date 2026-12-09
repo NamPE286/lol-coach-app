@@ -85,20 +85,7 @@ fn edge_rate_from_ui_rate(rate: i32) -> i32 {
     rate.clamp(-5, 5) * 10
 }
 
-const PREWARM_PHRASES_VI: &[&str] = &[
-    "Xem tin nhắn coach",
-    "Vào trận rồi",
-    "Hết trận, xem tổng kết",
-];
-
-const PREWARM_PHRASES_EN: &[&str] = &[
-    "Check coach message",
-    "Match started",
-    "Match ended, generating analysis",
-];
-
-fn synthesize_edge_with_reconnect<T>(
-    client_slot: &mut Option<msedge_tts::tts::client::MSEdgeTTSClient<T>>,
+fn synthesize_edge_fresh<T>(
     connect_fn: impl Fn() -> Result<msedge_tts::tts::client::MSEdgeTTSClient<T>, msedge_tts::error::Error>,
     text: &str,
     cfg: &SpeechConfig,
@@ -108,18 +95,12 @@ where
 {
     for attempt in 0..3 {
         if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(120));
+            std::thread::sleep(Duration::from_millis(150));
         }
-        if client_slot.is_none() {
-            *client_slot = connect_fn().ok();
-        }
-        if let Some(ref mut client) = client_slot {
-            match client.synthesize(text, cfg) {
-                Ok(audio) if !audio.audio_bytes.is_empty() => {
+        if let Ok(mut client) = connect_fn() {
+            if let Ok(audio) = client.synthesize(text, cfg) {
+                if !audio.audio_bytes.is_empty() {
                     return Some(audio.audio_bytes);
-                }
-                _ => {
-                    *client_slot = None;
                 }
             }
         }
@@ -157,88 +138,19 @@ impl TtsEngine {
                     let _ = v.SetVolume(100);
                 }
 
-                // Keep `_audio_stream` alive on the worker thread for rodio playback
-                let audio_out: Option<(OutputStream, OutputStreamHandle)> =
+                // Keep `audio_out` alive on the worker thread and recover cleanly if device changes
+                let mut audio_out: Option<(OutputStream, OutputStreamHandle)> =
                     OutputStream::try_default().ok();
-                let stream_handle = audio_out.as_ref().map(|(_, h)| h);
 
                 let mut current_rate = initial_rate;
                 let mut current_provider = initial_provider;
-                let mut current_language = initial_language;
-                let mut edge_client = None;
-                let mut edge_last_used = Instant::now();
                 let mut mp3_cache: HashMap<(String, String, i32), Vec<u8>> = HashMap::new();
-                let mut prewarm_idx: usize = 0;
 
                 let mut last_spoken = String::new();
                 let mut last_spoken_at = Instant::now() - Duration::from_secs(60);
                 let mut deferred: VecDeque<TtsCommand> = VecDeque::new();
 
-                // Background pre-warm common phrases only while rx is empty
-                let try_prewarm_step = |provider: &str,
-                                        lang: &str,
-                                        rate: i32,
-                                        idx: &mut usize,
-                                        edge_cli: &mut Option<_>,
-                                        edge_used_at: &mut Instant,
-                                        cache: &mut HashMap<(String, String, i32), Vec<u8>>| {
-                    let Some(vname) = voice_name_for_provider(provider) else {
-                        return;
-                    };
-                    let list = if lang.eq_ignore_ascii_case("vi") {
-                        PREWARM_PHRASES_VI
-                    } else {
-                        PREWARM_PHRASES_EN
-                    };
-                    if *idx >= list.len() {
-                        return;
-                    }
-                    let phrase = sanitize_for_ssml(list[*idx]);
-                    *idx += 1;
-                    let erate = edge_rate_from_ui_rate(rate);
-                    let key = (vname.to_string(), phrase.clone(), erate);
-                    if cache.contains_key(&key) {
-                        return;
-                    }
-                    if edge_cli.is_some() && edge_used_at.elapsed() > Duration::from_secs(20) {
-                        *edge_cli = None;
-                    }
-                    let scfg = SpeechConfig {
-                        voice_name: vname.to_string(),
-                        audio_format: "audio-24khz-48kbitrate-mono-mp3".to_string(),
-                        pitch: 0,
-                        rate: erate,
-                        volume: 0,
-                    };
-                    let fetched = synthesize_edge_with_reconnect(edge_cli, connect, &phrase, &scfg);
-                    *edge_used_at = Instant::now();
-                    if let Some(bytes) = fetched {
-                        if cache.len() >= 128 {
-                            cache.clear();
-                        }
-                        cache.insert(key, bytes);
-                    }
-                };
-
                 loop {
-                    // Opportunistically pre-warm one phrase if idle and nothing waiting in queue
-                    if deferred.is_empty()
-                        && rx.is_empty()
-                        && prewarm_idx < PREWARM_PHRASES_VI.len()
-                        && voice_name_for_provider(&current_provider).is_some()
-                    {
-                        try_prewarm_step(
-                            &current_provider,
-                            &current_language,
-                            current_rate,
-                            &mut prewarm_idx,
-                            &mut edge_client,
-                            &mut edge_last_used,
-                            &mut mp3_cache,
-                        );
-                        continue;
-                    }
-
                     let cmd = if let Some(c) = deferred.pop_front() {
                         c
                     } else {
@@ -262,15 +174,9 @@ impl TtsEngine {
                         TtsCommand::SetProvider(prov) => {
                             if prov != current_provider {
                                 current_provider = prov;
-                                prewarm_idx = 0;
                             }
                         }
-                        TtsCommand::SetLanguage(lang) => {
-                            if !lang.eq_ignore_ascii_case(&current_language) {
-                                current_language = lang;
-                                prewarm_idx = 0;
-                            }
-                        }
+                        TtsCommand::SetLanguage(_lang) => {}
                         TtsCommand::Speak {
                             mut text,
                             mut urgent,
@@ -294,15 +200,9 @@ impl TtsEngine {
                                     TtsCommand::SetProvider(prov) => {
                                         if prov != current_provider {
                                             current_provider = prov;
-                                            prewarm_idx = 0;
                                         }
                                     }
-                                    TtsCommand::SetLanguage(lang) => {
-                                        if !lang.eq_ignore_ascii_case(&current_language) {
-                                            current_language = lang;
-                                            prewarm_idx = 0;
-                                        }
-                                    }
+                                    TtsCommand::SetLanguage(_lang) => {}
                                     TtsCommand::Speak {
                                         text: next_text,
                                         urgent: next_urgent,
@@ -340,9 +240,7 @@ impl TtsEngine {
                             }
 
                             let mut spoke_edge = false;
-                            if let (Some(vname), Some(handle)) =
-                                (voice_name_for_provider(&current_provider), stream_handle)
-                            {
+                            if let Some(vname) = voice_name_for_provider(&current_provider) {
                                 let erate = edge_rate_from_ui_rate(current_rate);
                                 let cache_key = (vname.to_string(), clean.clone(), erate);
                                 let mp3_opt = if let Some(cached) = mp3_cache.get(&cache_key) {
@@ -356,18 +254,7 @@ impl TtsEngine {
                                         rate: erate,
                                         volume: 0,
                                     };
-                                    if edge_client.is_some()
-                                        && edge_last_used.elapsed() > Duration::from_secs(20)
-                                    {
-                                        edge_client = None;
-                                    }
-                                    let fetched = synthesize_edge_with_reconnect(
-                                        &mut edge_client,
-                                        connect,
-                                        &clean,
-                                        &scfg,
-                                    );
-                                    edge_last_used = Instant::now();
+                                    let fetched = synthesize_edge_fresh(connect, &clean, &scfg);
                                     if let Some(ref bytes) = fetched {
                                         if mp3_cache.len() >= 128 {
                                             mp3_cache.clear();
@@ -377,16 +264,22 @@ impl TtsEngine {
                                     fetched
                                 };
 
-                                // Drop stale speech right before playback if cloud synth took too long
-                                if max_age_ms > 0
-                                    && enqueued_at.elapsed().as_millis() as u64 > max_age_ms
-                                {
+                                if !enabled_worker.load(Ordering::Relaxed) {
                                     continue;
                                 }
 
                                 if let Some(mp3_bytes) = mp3_opt {
-                                    if let (Ok(sink), Ok(decoder)) = (
-                                        Sink::try_new(handle),
+                                    let mut sink_opt = audio_out
+                                        .as_ref()
+                                        .and_then(|(_, h)| Sink::try_new(h).ok());
+                                    if sink_opt.is_none() {
+                                        audio_out = OutputStream::try_default().ok();
+                                        sink_opt = audio_out
+                                            .as_ref()
+                                            .and_then(|(_, h)| Sink::try_new(h).ok());
+                                    }
+                                    if let (Some(sink), Ok(decoder)) = (
+                                        sink_opt,
                                         Decoder::new_mp3(Cursor::new(mp3_bytes)),
                                     ) {
                                         sink.append(decoder);
@@ -463,7 +356,7 @@ impl TtsEngine {
 
     /// Non-blocking async TTS dispatch (<1ms). Never uses beep sounds.
     pub fn speak_async(&self, text: impl Into<String>, urgent: bool) {
-        let ttl = if urgent { 5000 } else { 8000 };
+        let ttl = if urgent { 15_000 } else { 20_000 };
         self.speak_async_with_ttl(text, urgent, ttl);
     }
 

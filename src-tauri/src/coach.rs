@@ -902,6 +902,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             if !state_tab_ov.status.read().await.running {
                 break;
             }
+            if !held {
+                state_tab_ov
+                    .overlay_peek_until_ms
+                    .store(0, Ordering::Relaxed);
+            }
             let cfg_tab_ov = state_tab_ov.config.read().await.clone();
             let overlay_enabled = cfg_tab_ov.overlay_enabled;
             let locked = state_tab_ov.overlay_locked.load(Ordering::Relaxed);
@@ -1410,7 +1415,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         || is_match_start
                         || matches!(reconciled.priority.as_str(), "danger" | "opportunity");
                     if !reconciled.suppress_tts && !reconciled.tts.trim().is_empty() {
-                        let ttl = 12_000;
+                        let ttl = 20_000;
                         state_strat
                             .tts
                             .speak_async_with_ttl(reconciled.tts.clone(), urgent_tts, ttl);

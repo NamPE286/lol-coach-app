@@ -38,6 +38,21 @@ function selectTop3Quests(list: StratCall[]): StratCall[] {
     .slice(0, 3);
 }
 
+function formatOverlayQuestText(q: StratCall): string {
+  const raw = (q.chat || q.tts || "").trim();
+  if (!raw) return "";
+  const firstLine =
+    raw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find(Boolean) ?? raw;
+  const clean = firstLine.replace(/^([-•*]|\d+[.)])\s*/, "").trim();
+  if (clean.length <= 95) return clean;
+  const sliced = clean.slice(0, 92);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return (lastSpace > 45 ? sliced.slice(0, lastSpace) : sliced).trimEnd() + "…";
+}
+
 export const OverlayView: React.FC = () => {
   const [strats, setStrats] = useState<StratCall[]>([]);
   const [buildPath, setBuildPath] = useState<BuildPathItem[]>([]);
@@ -276,8 +291,11 @@ export const OverlayView: React.FC = () => {
                     )}
                   </div>
 
-                  <p className="text-[11.5px] font-semibold text-[#F0E6D2] leading-snug line-clamp-2 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
-                    {q.chat}
+                  <p
+                    title={q.chat}
+                    className="text-[11px] font-semibold text-[#F0E6D2] leading-snug line-clamp-2 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]"
+                  >
+                    {formatOverlayQuestText(q)}
                   </p>
                 </div>
               );
