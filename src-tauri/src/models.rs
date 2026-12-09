@@ -54,7 +54,7 @@ fn default_voice_ptt_key() -> String {
 }
 
 fn default_overlay_peek_on_new_quest() -> bool {
-    false
+    true
 }
 
 fn default_voice_status() -> String {

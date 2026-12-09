@@ -65,6 +65,10 @@ pub fn voice_name_for_provider(provider: &str) -> Option<&'static str> {
     }
 }
 
+pub fn should_use_sapi_fallback(provider: &str) -> bool {
+    voice_name_for_provider(provider).is_none()
+}
+
 pub fn sanitize_for_ssml(text: &str) -> String {
     text.chars()
         .map(|c| match c {
@@ -102,7 +106,10 @@ fn synthesize_edge_with_reconnect<T>(
 where
     T: std::io::Read + std::io::Write,
 {
-    for _attempt in 0..2 {
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(120));
+        }
         if client_slot.is_none() {
             *client_slot = connect_fn().ok();
         }
@@ -159,6 +166,7 @@ impl TtsEngine {
                 let mut current_provider = initial_provider;
                 let mut current_language = initial_language;
                 let mut edge_client = None;
+                let mut edge_last_used = Instant::now();
                 let mut mp3_cache: HashMap<(String, String, i32), Vec<u8>> = HashMap::new();
                 let mut prewarm_idx: usize = 0;
 
@@ -172,6 +180,7 @@ impl TtsEngine {
                                         rate: i32,
                                         idx: &mut usize,
                                         edge_cli: &mut Option<_>,
+                                        edge_used_at: &mut Instant,
                                         cache: &mut HashMap<(String, String, i32), Vec<u8>>| {
                     let Some(vname) = voice_name_for_provider(provider) else {
                         return;
@@ -191,6 +200,9 @@ impl TtsEngine {
                     if cache.contains_key(&key) {
                         return;
                     }
+                    if edge_cli.is_some() && edge_used_at.elapsed() > Duration::from_secs(20) {
+                        *edge_cli = None;
+                    }
                     let scfg = SpeechConfig {
                         voice_name: vname.to_string(),
                         audio_format: "audio-24khz-48kbitrate-mono-mp3".to_string(),
@@ -198,9 +210,9 @@ impl TtsEngine {
                         rate: erate,
                         volume: 0,
                     };
-                    if let Some(bytes) =
-                        synthesize_edge_with_reconnect(edge_cli, connect, &phrase, &scfg)
-                    {
+                    let fetched = synthesize_edge_with_reconnect(edge_cli, connect, &phrase, &scfg);
+                    *edge_used_at = Instant::now();
+                    if let Some(bytes) = fetched {
                         if cache.len() >= 128 {
                             cache.clear();
                         }
@@ -221,6 +233,7 @@ impl TtsEngine {
                             current_rate,
                             &mut prewarm_idx,
                             &mut edge_client,
+                            &mut edge_last_used,
                             &mut mp3_cache,
                         );
                         continue;
@@ -343,12 +356,18 @@ impl TtsEngine {
                                         rate: erate,
                                         volume: 0,
                                     };
+                                    if edge_client.is_some()
+                                        && edge_last_used.elapsed() > Duration::from_secs(20)
+                                    {
+                                        edge_client = None;
+                                    }
                                     let fetched = synthesize_edge_with_reconnect(
                                         &mut edge_client,
                                         connect,
                                         &clean,
                                         &scfg,
                                     );
+                                    edge_last_used = Instant::now();
                                     if let Some(ref bytes) = fetched {
                                         if mp3_cache.len() >= 128 {
                                             mp3_cache.clear();
@@ -402,7 +421,8 @@ impl TtsEngine {
                                 }
                             }
 
-                            if !spoke_edge {
+                            // Never fall back to basic Windows English SAPI5 when an Edge Neural provider is active
+                            if !spoke_edge && should_use_sapi_fallback(&current_provider) {
                                 if let Some(ref v) = sapi_voice {
                                     let wide: Vec<u16> =
                                         clean.encode_utf16().chain(std::iter::once(0)).collect();
@@ -520,6 +540,24 @@ mod tests {
             .unwrap()
             .contains("AvaMultilingualNeural"));
         assert!(voice_name_for_provider("sapi_en").is_none());
+    }
+
+    #[test]
+    fn test_edge_provider_never_falls_back_to_sapi() {
+        for provider in [
+            "edge_vi_male",
+            "edge_vi_female",
+            "edge_multi_emma",
+            "edge_multi_andrew",
+            "edge_en_brian",
+            "edge_en_ava",
+        ] {
+            assert!(
+                !should_use_sapi_fallback(provider),
+                "Edge provider {provider} must never fall back to Windows SAPI5"
+            );
+        }
+        assert!(should_use_sapi_fallback("sapi_en"));
     }
 
     #[test]

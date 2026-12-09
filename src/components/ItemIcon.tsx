@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Check, Compass, ShieldCheck } from "lucide-react";
 import type { BuildPathItem, ItemSnapshot } from "../types";
 import { getItemIconUrl, normalizeItemKey, useDDragon } from "../utils/ddragon";
@@ -14,8 +14,8 @@ const SIZE_CLASSES: Record<"xs" | "sm" | "md" | "lg" | "xl", string> = {
   xs: "w-5 h-5 rounded-[2px]",
   sm: "w-7 h-7 rounded-[2px]",
   md: "w-8 h-8 rounded-[2px]",
-  lg: "w-9 h-9 rounded-[2px]",
-  xl: "w-10 h-10 rounded-[2px]",
+  lg: "w-10 h-10 rounded-[2px]",
+  xl: "w-11 h-11 rounded-[2px]",
 };
 
 export const ItemIcon: React.FC<ItemIconProps> = ({
@@ -27,13 +27,24 @@ export const ItemIcon: React.FC<ItemIconProps> = ({
   const [failed, setFailed] = useState(false);
   const ver = version ?? dd.version;
 
+  useEffect(() => {
+    setFailed(false);
+  }, [item.id, ver]);
+
   if (!item.id || failed) {
+    const abbr =
+      item.name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((w) => w[0]?.toUpperCase() ?? "")
+        .join("") || "?";
     return (
       <span
         title={item.name}
-        className="inline-flex items-center px-1.5 py-0.5 rounded-[2px] bg-[#010A13] border border-[#785A28] text-[10px] text-[#F0E6D2] max-w-[110px] truncate"
+        className={`${SIZE_CLASSES[size]} inline-flex items-center justify-center bg-[#010A13] border border-[#785A28] text-[10px] font-bold text-[#C8AA6E] shrink-0 select-none`}
       >
-        {item.name}
+        {abbr}
       </span>
     );
   }
@@ -43,7 +54,6 @@ export const ItemIcon: React.FC<ItemIconProps> = ({
       src={getItemIconUrl(item.id, ver)}
       alt={item.name}
       title={item.name}
-      loading="lazy"
       onError={() => setFailed(true)}
       className={`${SIZE_CLASSES[size]} border border-[#785A28] hover:border-[#C8AA6E] bg-[#010A13] object-cover shrink-0 shadow-[inset_0_0_4px_rgba(0,0,0,0.8)] transition-colors`}
     />
@@ -218,8 +228,8 @@ export const BuildPathGrid: React.FC<BuildPathGridProps> = ({
             <div
               key={`${step.name}-${idx}`}
               title={`${idx + 1}. ${step.name}${step.tag ? ` (${step.tag})` : ""}`}
-              className={`relative flex flex-col items-center rounded-[2px] border text-center transition ${
-                compact ? "p-1" : "p-1.5"
+              className={`flex flex-col items-center rounded-[2px] border text-center transition ${
+                compact ? "p-1.5" : "p-2"
               } ${
                 owned
                   ? "border-[#2ED88B]/80 bg-[#082219]/85"
@@ -228,25 +238,10 @@ export const BuildPathGrid: React.FC<BuildPathGridProps> = ({
                   : "border-[#463714]/90 bg-[#091428]/85"
               }`}
             >
-              <div className="relative flex items-center justify-center">
-                {itemPayload.id > 0 ? (
-                  <ItemIcon
-                    item={itemPayload}
-                    size={compact ? "lg" : "xl"}
-                    version={version}
-                  />
-                ) : (
-                  <div
-                    className={`${
-                      compact ? "w-9 h-9" : "w-10 h-10"
-                    } rounded-[2px] border border-[#785A28] bg-[#010A13] flex items-center justify-center px-0.5 text-[8px] font-bold text-[#F0E6D2] leading-tight overflow-hidden`}
-                  >
-                    {step.name}
-                  </div>
-                )}
-
+              {/* Top meta row so badges never obscure the item icon */}
+              <div className="w-full flex items-center justify-between gap-1 mb-1 min-h-[15px]">
                 <span
-                  className={`absolute -top-1 -left-1 min-w-[14px] h-[14px] px-0.5 rounded-[2px] text-[9px] font-bold flex items-center justify-center border ${
+                  className={`min-w-[15px] h-[15px] px-1 rounded-[2px] text-[9px] font-bold flex items-center justify-center border ${
                     owned
                       ? "bg-[#0E3629] text-[#6EE7B7] border-[#2ED88B]"
                       : isNext
@@ -258,13 +253,22 @@ export const BuildPathGrid: React.FC<BuildPathGridProps> = ({
                 </span>
 
                 {isNext && (
-                  <span className="absolute -bottom-1 px-1 rounded-[2px] bg-[#C89B3C] text-[#010A13] font-bold text-[8px] tracking-wider uppercase shadow">
+                  <span className="px-1 rounded-[2px] bg-[#C89B3C] text-[#010A13] font-bold text-[8px] tracking-wider uppercase leading-[14px]">
                     {t.nextItemBadge}
                   </span>
                 )}
               </div>
 
-              <span className="mt-1.5 w-full truncate text-[10px] font-semibold text-[#F0E6D2] leading-tight">
+              {/* Unobstructed item icon */}
+              <div className="flex items-center justify-center my-0.5">
+                <ItemIcon
+                  item={itemPayload}
+                  size={compact ? "lg" : "xl"}
+                  version={version}
+                />
+              </div>
+
+              <span className="mt-1 w-full truncate text-[10px] font-semibold text-[#F0E6D2] leading-tight">
                 {step.name}
               </span>
               {step.tag && (

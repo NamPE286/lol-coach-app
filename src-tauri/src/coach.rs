@@ -316,11 +316,12 @@ async fn trigger_overlay_peek(
         .unwrap_or(false);
     if !lol_minimized {
         if let Some(overlay) = app.get_webview_window("overlay") {
-            if let Some(ref w) = lol_win {
+            if let Some(w) = lol_win.as_ref().filter(|w| w.found) {
                 position_overlay_for_lol(&overlay, w, locked, custom_pos, true);
             } else {
                 apply_overlay_win32_style(&overlay, locked, true);
             }
+            let _ = overlay.show();
         }
         let mut st = state.status.write().await;
         if !st.overlay_visible {
@@ -572,7 +573,9 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     let mut overlay_vis_state = state_api.status.read().await.overlay_visible;
                     if let Some(overlay) = app_api.get_webview_window("overlay") {
                         if let Some(ref win_info) = last_lol_win {
-                            if entered_match || lol_win_changed || (should_show && tick_count % 4 == 0)
+                            if entered_match
+                                || lol_win_changed
+                                || (should_show && (!overlay_vis_state || tick_count % 4 == 0))
                             {
                                 position_overlay_for_lol(
                                     &overlay,
@@ -1407,13 +1410,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         || is_match_start
                         || matches!(reconciled.priority.as_str(), "danger" | "opportunity");
                     if !reconciled.suppress_tts && !reconciled.tts.trim().is_empty() {
-                        let ttl = if is_voice || is_match_start {
-                            12_000
-                        } else if urgent_tts {
-                            5000
-                        } else {
-                            8000
-                        };
+                        let ttl = 12_000;
                         state_strat
                             .tts
                             .speak_async_with_ttl(reconciled.tts.clone(), urgent_tts, ttl);
@@ -1528,7 +1525,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         .map(|s| s.in_game)
                         .unwrap_or(false);
                     if is_pending_call && live_in_game {
-                        let peek_ms: u64 = if is_match_start { 9_000 } else { 5_000 };
+                        let peek_ms: u64 = if is_match_start { 9_000 } else { 6_000 };
                         trigger_overlay_peek(
                             &app_strat,
                             &state_strat,

@@ -195,16 +195,43 @@ export function findItemByName(
   if (!name || catalog.length === 0) return null;
   const trimmed = name.trim();
   if (!trimmed) return null;
-  const lower = trimmed.toLowerCase();
-  const exactLower = catalog.find((it) => it.lower === lower);
-  if (exactLower) return { id: exactLower.id, name: exactLower.name };
-  const norm = normalizeItemKey(trimmed);
-  if (norm) {
-    const exactNorm = catalog.find((it) => it.normalized === norm);
-    if (exactNorm) return { id: exactNorm.id, name: exactNorm.name };
+
+  const candidates: string[] = [trimmed];
+  const parenMatch = trimmed.match(/^(.*?)\(([^)]+)\)/);
+  if (parenMatch) {
+    if (parenMatch[1]?.trim()) candidates.push(parenMatch[1].trim());
+    if (parenMatch[2]?.trim()) candidates.push(parenMatch[2].trim());
   }
-  const fuzzy = matchItemsInText(trimmed, catalog, 1);
-  return fuzzy[0] ?? null;
+  for (const part of trimmed.split(/[\/+,]/)) {
+    const clean = part.trim();
+    if (clean && !candidates.includes(clean)) {
+      candidates.push(clean);
+    }
+  }
+
+  for (const cand of candidates) {
+    const lower = cand.toLowerCase();
+    const exactLower = catalog.find((it) => it.lower === lower);
+    if (exactLower) return { id: exactLower.id, name: exactLower.name };
+
+    const norm = normalizeItemKey(cand);
+    if (norm) {
+      const exactNorm = catalog.find((it) => it.normalized === norm);
+      if (exactNorm) return { id: exactNorm.id, name: exactNorm.name };
+    }
+
+    const fuzzy = matchItemsInText(cand, catalog, 1);
+    if (fuzzy[0]) return fuzzy[0];
+
+    if (norm.length >= 4) {
+      const contained = catalog.find(
+        (it) => it.normalized.length >= 4 && norm.includes(it.normalized)
+      );
+      if (contained) return { id: contained.id, name: contained.name };
+    }
+  }
+
+  return null;
 }
 
 export function useDDragon() {

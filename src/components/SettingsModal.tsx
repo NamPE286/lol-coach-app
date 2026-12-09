@@ -476,7 +476,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <label className="flex items-center gap-2 text-[#CDFAFA] cursor-pointer text-[11px]">
               <input
                 type="checkbox"
-                checked={form.overlayPeekOnNewQuest ?? false}
+                checked={form.overlayPeekOnNewQuest ?? true}
                 onChange={(e) =>
                   setForm({
                     ...form,

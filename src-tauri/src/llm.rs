@@ -427,13 +427,13 @@ pub fn build_strat_prompt(
 
         let tts_rule = if tts_lang.eq_ignore_ascii_case("vi") {
             format!(
-                "6. TTS & CHAT RULES: Phrase `tts` gently as a calm 4-10 word VIETNAMESE macro hint (e.g. \"Cân nhắc đẩy lính tạo ưu tiên rồi kiểm soát mục tiêu\", \"Có thể về tiêu vàng trước khi xoay ra mục tiêu\"). \
-Put 1-3 short {chat_lang} lines in `chat` presenting strategic options/trade-offs. If the macro/item explanation belongs on monitor 2, set `is_macro`:true and set `tts` to \"Xem tin nhắn coach\"."
+                "6. TTS & CHAT RULES: ALWAYS write a calm 5-14 word VIETNAMESE spoken summary of this new quest/macro hint in `tts` (e.g. \"Cân nhắc đẩy lính tạo ưu tiên rồi kiểm soát mục tiêu\", \"Có thể về tiêu vàng trước khi xoay ra mục tiêu\"). NEVER output placeholder text like \"Xem tin nhắn coach\" or \"Check coach message\". \
+Put 1-3 short {chat_lang} lines in `chat` presenting strategic options/trade-offs."
             )
         } else {
             format!(
-                "6. TTS & CHAT RULES: Phrase `tts` gently as a calm 4-10 word ENGLISH macro hint (e.g. \"Consider wave priority before resetting or rotating\", \"Options: side-lane pressure or early objective setup\"). \
-Put 1-3 short {chat_lang} lines in `chat` presenting strategic options/trade-offs. If the macro/item explanation belongs on monitor 2, set `is_macro`:true and set `tts` to \"Check coach message\"."
+                "6. TTS & CHAT RULES: ALWAYS write a calm 5-14 word ENGLISH spoken summary of this new quest/macro hint in `tts` (e.g. \"Consider wave priority before resetting or rotating\", \"Options: side-lane pressure or early objective setup\"). NEVER output placeholder text like \"Check coach message\" or \"Xem tin nhắn coach\". \
+Put 1-3 short {chat_lang} lines in `chat` presenting strategic options/trade-offs."
             )
         };
 
@@ -726,17 +726,56 @@ pub fn parse_strat_response(raw: &str, vietnamese_tts: bool) -> StratLlmPayload 
     parse_strat_response_ex(raw, vietnamese_tts, false)
 }
 
+fn is_placeholder_tts(tts: &str) -> bool {
+    let trimmed = tts.trim();
+    trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("Xem tin nhắn coach")
+        || trimmed.eq_ignore_ascii_case("Check coach message")
+}
+
+pub fn derive_tts_from_chat(chat: &str) -> String {
+    let first_line = chat
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .trim_start_matches(|c: char| matches!(c, '-' | '•' | '*' | ' ') || c.is_ascii_digit() || c == '.');
+    let sentence = first_line
+        .split(['.', ';', '\n'])
+        .next()
+        .unwrap_or(first_line)
+        .trim();
+    let candidate = if sentence.is_empty() {
+        first_line.trim()
+    } else {
+        sentence
+    };
+    if candidate.chars().count() <= 140 {
+        return candidate.to_string();
+    }
+    let mut out = String::new();
+    for word in candidate.split_whitespace() {
+        let next_len = out.chars().count() + word.chars().count() + usize::from(!out.is_empty());
+        if next_len > 140 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    if out.is_empty() {
+        candidate.chars().take(140).collect()
+    } else {
+        out
+    }
+}
+
 pub fn parse_strat_response_ex(
     raw: &str,
-    vietnamese_tts: bool,
-    force_speak_tts: bool,
+    _vietnamese_tts: bool,
+    _force_speak_tts: bool,
 ) -> StratLlmPayload {
-    let macro_tts = if vietnamese_tts {
-        "Xem tin nhắn coach"
-    } else {
-        "Check coach message"
-    };
-
     if let Some(json_str) = extract_json_object(raw) {
         if let Ok(mut p) = serde_json::from_str::<StratLlmPayload>(&json_str) {
             p.importance = if p.importance == 0 {
@@ -764,11 +803,11 @@ pub fn parse_strat_response_ex(
                 })
                 .collect();
 
-            if !force_speak_tts && p.is_macro && !p.tts.eq_ignore_ascii_case(macro_tts) {
-                p.tts = macro_tts.to_string();
-            }
-            if p.chat.trim().is_empty() {
+            if p.chat.trim().is_empty() && !is_placeholder_tts(&p.tts) {
                 p.chat = p.tts.clone();
+            }
+            if is_placeholder_tts(&p.tts) && !p.chat.trim().is_empty() {
+                p.tts = derive_tts_from_chat(&p.chat);
             }
             return p;
         }
@@ -776,15 +815,20 @@ pub fn parse_strat_response_ex(
 
     let clean = raw.trim();
     let short_chat: String = clean.chars().take(220).collect();
+    let chat_val = if short_chat.is_empty() {
+        if _vietnamese_tts {
+            "Ổn định — tiếp tục giữ nhịp farm & tầm nhìn.".to_string()
+        } else {
+            "Steady pace — maintain wave control and vision.".to_string()
+        }
+    } else {
+        short_chat
+    };
     StratLlmPayload {
         priority: "info".to_string(),
         importance: 2,
-        tts: macro_tts.to_string(),
-        chat: if short_chat.is_empty() {
-            "Ổn định — tiếp tục giữ nhịp farm & tầm nhìn.".to_string()
-        } else {
-            short_chat
-        },
+        tts: derive_tts_from_chat(&chat_val),
+        chat: chat_val,
         build_hint: String::new(),
         build_path: Vec::new(),
         is_macro: true,
@@ -1346,7 +1390,7 @@ mod tests {
         let parsed_en = parse_strat_response(raw, false);
         assert!(parsed_en.is_macro);
         assert_eq!(parsed_en.importance, 5);
-        assert_eq!(parsed_en.tts, "Check coach message");
+        assert_eq!(parsed_en.tts, "Build Force of Nature next");
         assert_eq!(parsed_en.goal_updates.len(), 1);
         assert_eq!(parsed_en.goal_updates[0].id, "G1");
         assert_eq!(parsed_en.goal_updates[0].status, "completed");
@@ -1357,7 +1401,14 @@ mod tests {
 
         let parsed_vi = parse_strat_response(raw, true);
         assert!(parsed_vi.is_macro);
-        assert_eq!(parsed_vi.tts, "Xem tin nhắn coach");
+        assert_eq!(parsed_vi.tts, "Build Force of Nature next");
+
+        let placeholder_raw = r#"{"priority":"info","importance":3,"tts":"Xem tin nhắn coach","chat":"- Đẩy lính tạo ưu tiên trước khi kiểm soát Rồng. Giữ máu tốt","is_macro":true}"#;
+        let parsed_fallback = parse_strat_response(placeholder_raw, true);
+        assert_eq!(
+            parsed_fallback.tts,
+            "Đẩy lính tạo ưu tiên trước khi kiểm soát Rồng"
+        );
     }
 
     #[test]

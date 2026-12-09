@@ -39,7 +39,7 @@ const DEFAULT_CONFIG: AppConfig = {
   ttsLanguage: "vi",
   voiceEnabled: true,
   voicePttKey: "mouse3",
-  overlayPeekOnNewQuest: false,
+  overlayPeekOnNewQuest: true,
 };
 
 type AppTab = "strat" | "players" | "summary";
