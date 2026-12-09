@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertTriangle,
+  Check,
   Flame,
   Info,
   Lock,
@@ -13,6 +14,7 @@ import {
   Shield,
   Sparkles,
   Target,
+  X,
 } from "lucide-react";
 import type {
   AppConfig,
@@ -142,6 +144,27 @@ export const OverlayView: React.FC = () => {
 
   const handleResetPos = async () => {
     await invoke("reset_overlay_position");
+  };
+
+  const handleQuestAction = async (
+    e: React.MouseEvent,
+    id: string,
+    status: "completed" | "failed"
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const reason =
+      status === "completed" ? t.overlayDoneReason : t.overlayRejectReason;
+    setStrats((prev) =>
+      prev.map((s) =>
+        s.id === id ? { ...s, status, statusReason: reason } : s
+      )
+    );
+    try {
+      await invoke("update_goal_status", { id, status, reason });
+    } catch {
+      // Backend sync event will reconcile if needed
+    }
   };
 
   const styleFor = (priority: string) => {
@@ -284,11 +307,33 @@ export const OverlayView: React.FC = () => {
                         {q.gameTime}
                       </span>
                     </div>
-                    {q.isMacro && (
-                      <span className="text-[8px] font-mono text-[#0AC8B9] uppercase shrink-0">
-                        SCREEN 2
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {q.isMacro && (
+                        <span className="text-[8px] font-mono text-[#0AC8B9] uppercase mr-0.5">
+                          SCREEN 2
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        title={t.overlayMarkDone}
+                        aria-label={t.overlayMarkDone}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => handleQuestAction(e, q.id, "completed")}
+                        className="w-5 h-5 rounded-[2px] border border-[#2ED88B]/80 bg-[#082219] hover:bg-[#134E3A] text-[#6EE7B7] flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Check className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title={t.overlayRejectQuest}
+                        aria-label={t.overlayRejectQuest}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => handleQuestAction(e, q.id, "failed")}
+                        className="w-5 h-5 rounded-[2px] border border-[#D13639]/80 bg-[#2B0C12] hover:bg-[#5E1C20] text-[#FFD0D2] flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
 
                   <p

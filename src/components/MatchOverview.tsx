@@ -1,9 +1,12 @@
-import React from "react";
+import React, { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   Award,
   Brain,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Flame,
   Loader2,
   RefreshCw,
@@ -26,13 +29,30 @@ interface MatchOverviewProps {
   onRegenerate: () => void;
 }
 
+const fmtK = (n?: number | null) => {
+  if (typeof n !== "number") return null;
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+};
+
 const MiniScoreboardColumn: React.FC<{
   title: string;
   players: PlayerSnapshot[];
   accent: string;
   headerCls: string;
   champsUnit: string;
-}> = ({ title, players, accent, headerCls, champsUnit }) => (
+  dmgLabel: string;
+  takenLabel: string;
+  visionLabel: string;
+}> = ({
+  title,
+  players,
+  accent,
+  headerCls,
+  champsUnit,
+  dmgLabel,
+  takenLabel,
+  visionLabel,
+}) => (
   <div className="hex-panel p-3.5">
     <div
       className={`flex items-center justify-between px-3 py-1.5 rounded-[2px] mb-2.5 ${headerCls}`}
@@ -82,6 +102,43 @@ const MiniScoreboardColumn: React.FC<{
                 </span>
               </div>
               <ItemIconRow items={p.items} size="sm" slots={6} />
+              {(p.damageToChampions != null ||
+                p.goldEarned != null ||
+                p.visionScore != null ||
+                p.damageTaken != null) && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] font-mono text-[#A09B8C]">
+                  {p.damageToChampions != null && (
+                    <span>
+                      {dmgLabel}:{" "}
+                      <strong className="text-[#FFD0D2]">
+                        {fmtK(p.damageToChampions)}
+                      </strong>
+                    </span>
+                  )}
+                  {p.goldEarned != null && (
+                    <span>
+                      Gold:{" "}
+                      <strong className="text-[#C89B3C]">
+                        {fmtK(p.goldEarned)}
+                      </strong>
+                    </span>
+                  )}
+                  {p.visionScore != null && (
+                    <span>
+                      {visionLabel}:{" "}
+                      <strong className="text-[#0AC8B9]">{p.visionScore}</strong>
+                    </span>
+                  )}
+                  {p.damageTaken != null && (
+                    <span>
+                      {takenLabel}:{" "}
+                      <strong className="text-[#F0E6D2]">
+                        {fmtK(p.damageTaken)}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -97,12 +154,35 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
 }) => {
   const t = getUiStrings(uiLanguage);
   const { version, findItems } = useDDragon();
+  const [copied, setCopied] = useState(false);
   const insight = summary.aiInsight;
   const totalGoals =
     summary.goalsCompleted + summary.goalsFailed + summary.goalsPending;
   const reviewItems = insight
     ? findItems(insight.itemizationReview, 4)
     : [];
+
+  const handleCopyPrompt = async () => {
+    try {
+      const promptText = await invoke<string>("get_post_match_prompt");
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(promptText);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = promptText;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   const gradeBadgeCls = (() => {
     const g = (insight?.grade || "").toUpperCase();
@@ -167,9 +247,27 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                 <h2 className="font-lol-display text-xl font-bold text-[#F0E6D2] tracking-wide">
                   {summary.champion} ({summary.inGameName})
                 </h2>
+                {summary.matchResult && (
+                  <span
+                    className={`px-2.5 py-0.5 rounded-[2px] text-[10px] font-extrabold uppercase tracking-wider border ${
+                      summary.matchResult === "WIN"
+                        ? "bg-[#07262B] text-[#6EE7B7] border-[#2ED88B]"
+                        : "bg-[#3B1016] text-[#FFD0D2] border-[#D13639]"
+                    }`}
+                  >
+                    {summary.matchResult === "WIN"
+                      ? t.victoryLabel
+                      : t.defeatLabel}
+                  </span>
+                )}
                 <span className="px-2.5 py-0.5 rounded-[2px] text-[10px] font-bold uppercase tracking-wider bg-[#010A13] text-[#C8AA6E] border border-[#785A28]">
                   {summary.gameMode || "MATCH"} · {summary.duration}
                 </span>
+                {summary.eogEnriched && (
+                  <span className="px-2 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#07262B] text-[#0AC8B9] border border-[#0AC8B9]/50">
+                    LCU {summary.allies.length + summary.enemies.length}/10
+                  </span>
+                )}
               </div>
 
               {insight?.headline ? (
@@ -203,16 +301,31 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
                   : ""}
               </span>
               <button
+                onClick={handleCopyPrompt}
+                className="hex-btn flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase tracking-wider cursor-pointer"
+              >
+                {copied ? (
+                  <Check className="w-3.5 h-3.5 text-[#2ED88B]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-[#0AC8B9]" />
+                )}
+                {copied ? t.promptCopied : t.copyPrompt}
+              </button>
+              <button
                 onClick={onRegenerate}
                 disabled={summary.insightStatus === "generating"}
-                className="hex-btn-gold flex items-center gap-1.5 px-3.5 py-1.5 text-xs uppercase tracking-wider"
+                className="hex-btn-gold flex items-center gap-1.5 px-3.5 py-1.5 text-xs uppercase tracking-wider cursor-pointer"
               >
                 {summary.insightStatus === "generating" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : summary.insightStatus === "idle" && !insight ? (
+                  <Sparkles className="w-3.5 h-3.5" />
                 ) : (
                   <RefreshCw className="w-3.5 h-3.5" />
                 )}
-                {t.reanalyze}
+                {summary.insightStatus === "idle" && !insight
+                  ? t.generateReview
+                  : t.reanalyze}
               </button>
             </div>
             <span className="text-[11px] text-[#A09B8C] font-mono">
@@ -251,10 +364,10 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
           </div>
           <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
             <div className="text-[10px] uppercase tracking-wider text-[#A09B8C]">
-              {t.goldLabel}
+              {summary.eogEnriched ? t.totalGoldLabel : t.goldLabel}
             </div>
             <div className="mt-0.5 text-base font-bold font-mono text-[#C89B3C]">
-              {summary.finalGold}g
+              {summary.finalGold.toLocaleString()}g
             </div>
           </div>
           <div className="rounded-[2px] bg-[#010A13]/85 border border-[#785A28]/70 p-3">
@@ -280,6 +393,34 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
             </span>
           )}
         </div>
+
+        {summary.insightStatus === "idle" && !insight && (
+          <div className="rounded-[2px] bg-[#010A13]/90 border border-[#785A28]/80 p-5 flex flex-wrap items-center justify-between gap-4">
+            <p className="text-xs text-[#F0E6D2] max-w-2xl leading-relaxed">
+              {t.insightIdleDesc}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={handleCopyPrompt}
+                className="hex-btn flex items-center gap-1.5 px-3.5 py-1.5 text-xs uppercase tracking-wider cursor-pointer"
+              >
+                {copied ? (
+                  <Check className="w-3.5 h-3.5 text-[#2ED88B]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-[#0AC8B9]" />
+                )}
+                {copied ? t.promptCopied : t.copyPrompt}
+              </button>
+              <button
+                onClick={onRegenerate}
+                className="hex-btn-gold flex items-center gap-1.5 px-4 py-1.5 text-xs uppercase tracking-wider cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {t.generateReview}
+              </button>
+            </div>
+          </div>
+        )}
 
         {summary.insightStatus === "generating" && (
           <div className="rounded-[2px] bg-[#010A13] border border-[#0AC8B9]/50 p-6 flex items-center gap-4">
@@ -484,6 +625,9 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
           accent="text-[#CDFAFA]"
           headerCls="bg-gradient-to-r from-[#072B36] to-[#091428] border border-[#0AC8B9]/60"
           champsUnit={t.champsCount}
+          dmgLabel={t.dmgShort}
+          takenLabel={t.takenShort}
+          visionLabel={t.visionShort}
         />
         <MiniScoreboardColumn
           title={t.redTeam}
@@ -491,6 +635,9 @@ export const MatchOverview: React.FC<MatchOverviewProps> = ({
           accent="text-[#FFD0D2]"
           headerCls="bg-gradient-to-r from-[#360E15] to-[#091428] border border-[#D13639]/60"
           champsUnit={t.champsCount}
+          dmgLabel={t.dmgShort}
+          takenLabel={t.takenShort}
+          visionLabel={t.visionShort}
         />
       </section>
 

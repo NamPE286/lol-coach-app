@@ -95,11 +95,14 @@ async fn update_config(
                 tab_held,
                 peek_active,
             );
+            let click_through =
+                window_tracker::compute_overlay_click_through(locked, manual_show, tab_held);
             window_tracker::position_overlay_for_lol(
                 &overlay,
                 &lol_win,
                 locked,
                 custom_pos,
+                click_through,
                 should_show,
             );
             if !should_show {
@@ -130,10 +133,18 @@ async fn set_overlay_visible(
         if visible {
             let locked = state.overlay_locked.load(Ordering::Relaxed);
             let custom_pos = state.overlay_custom_position.load(Ordering::Relaxed);
+            let click_through = window_tracker::compute_overlay_click_through(locked, true, false);
             if let Some(ref w) = lol_win {
-                window_tracker::position_overlay_for_lol(&overlay, w, locked, custom_pos, true);
+                window_tracker::position_overlay_for_lol(
+                    &overlay,
+                    w,
+                    locked,
+                    custom_pos,
+                    click_through,
+                    true,
+                );
             } else {
-                window_tracker::apply_overlay_win32_style(&overlay, locked, true);
+                window_tracker::apply_overlay_win32_style(&overlay, locked, click_through, true);
             }
         } else {
             state.overlay_peek_until_ms.store(0, Ordering::Relaxed);
@@ -197,8 +208,19 @@ async fn set_overlay_locked(
         )
     };
 
+    let click_through = window_tracker::compute_overlay_click_through(
+        locked,
+        !locked,
+        state
+            .input_monitor
+            .read()
+            .await
+            .as_ref()
+            .map(|im| im.is_tab_held())
+            .unwrap_or(false),
+    );
     if let Some(overlay) = app.get_webview_window("overlay") {
-        window_tracker::apply_overlay_win32_style(&overlay, locked, should_show);
+        window_tracker::apply_overlay_win32_style(&overlay, locked, click_through, should_show);
         if !should_show {
             let _ = overlay.hide();
         }
@@ -231,7 +253,7 @@ async fn reset_overlay_position(
                 ));
             }
         }
-        window_tracker::apply_overlay_win32_style(&overlay, false, true);
+        window_tracker::apply_overlay_win32_style(&overlay, false, false, true);
     }
     let mut st = state.status.write().await;
     st.overlay_locked = false;
@@ -333,6 +355,27 @@ async fn list_agy_models(
 }
 
 #[tauri::command]
+async fn get_post_match_prompt(state: State<'_, Arc<SharedCoachState>>) -> Result<String, String> {
+    let summary = state
+        .summary
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| "No match summary available".to_string())?;
+    let cfg = state.config.read().await.clone();
+    let effective_game_lang = if cfg.game_language.eq_ignore_ascii_case("auto") {
+        state.status.read().await.detected_game_language.clone()
+    } else {
+        cfg.game_language
+    };
+    Ok(llm::build_post_match_copy_prompt(
+        &summary,
+        &cfg.ui_language,
+        &effective_game_lang,
+    ))
+}
+
+#[tauri::command]
 async fn regenerate_match_insight(
     app: AppHandle,
     state: State<'_, Arc<SharedCoachState>>,
@@ -356,7 +399,7 @@ pub fn run() {
         .manage(shared)
         .setup(move |app| {
             if let Some(overlay) = app.get_webview_window("overlay") {
-                window_tracker::apply_overlay_win32_style(&overlay, true, false);
+                window_tracker::apply_overlay_win32_style(&overlay, true, true, false);
             }
             // Auto-start coaching monitor & pre-fetch Antigravity models
             let app_handle = app.handle().clone();
@@ -395,6 +438,7 @@ pub fn run() {
             capture_ptt_key,
             test_tts,
             update_goal_status,
+            get_post_match_prompt,
             regenerate_match_insight,
             list_agy_models,
         ])

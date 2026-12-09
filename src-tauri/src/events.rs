@@ -224,6 +224,7 @@ mod tests {
                 id: 3006,
                 name: "Berserker's Greaves".into(),
             }],
+            ..Default::default()
         };
         let enemy = PlayerSnapshot {
             in_game_name: "hdhdhdhd".into(),
@@ -241,6 +242,7 @@ mod tests {
             is_dead: enemy_dead,
             respawn_secs: if enemy_dead { 14 } else { 0 },
             items: vec![],
+            ..Default::default()
         };
         MatchSnapshot {
             in_game: true,

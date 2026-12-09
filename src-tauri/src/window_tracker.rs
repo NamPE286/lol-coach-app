@@ -177,8 +177,17 @@ pub fn compute_overlay_rect(lol: &LolWindowInfo) -> (i32, i32, u32, u32) {
     (x, y, w, h)
 }
 
-pub fn apply_overlay_win32_style(overlay: &WebviewWindow, locked: bool, show: bool) {
-    let _ = overlay.set_ignore_cursor_events(locked);
+pub fn compute_overlay_click_through(locked: bool, manual_show: bool, tab_held: bool) -> bool {
+    locked && !manual_show && !tab_held
+}
+
+pub fn apply_overlay_win32_style(
+    overlay: &WebviewWindow,
+    locked: bool,
+    click_through: bool,
+    show: bool,
+) {
+    let _ = overlay.set_ignore_cursor_events(click_through);
     let _ = overlay.set_always_on_top(true);
 
     if let Ok(raw_hwnd) = overlay.hwnd() {
@@ -186,11 +195,16 @@ pub fn apply_overlay_win32_style(overlay: &WebviewWindow, locked: bool, show: bo
         unsafe {
             let prev_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let mut next_ex = prev_ex | (WS_EX_TOOLWINDOW.0 as isize);
-            if locked {
-                next_ex |= (WS_EX_TRANSPARENT.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
-            } else {
+            if !locked {
                 // Allow native drag & click interaction in Move Mode
                 next_ex &= !((WS_EX_TRANSPARENT.0 as isize) | (WS_EX_NOACTIVATE.0 as isize));
+            } else if click_through {
+                // Passive auto-peek notifications remain click-through and non-activating
+                next_ex |= (WS_EX_TRANSPARENT.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
+            } else {
+                // TAB-held or pinned overlay: clickable quest buttons without stealing focus from LoL
+                next_ex &= !(WS_EX_TRANSPARENT.0 as isize);
+                next_ex |= WS_EX_NOACTIVATE.0 as isize;
             }
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
 
@@ -222,6 +236,7 @@ pub fn position_overlay_for_lol(
     lol: &LolWindowInfo,
     locked: bool,
     custom_pos_set: bool,
+    click_through: bool,
     show: bool,
 ) {
     if locked
@@ -235,7 +250,7 @@ pub fn position_overlay_for_lol(
         let _ = overlay.set_size(Size::Physical(PhysicalSize::new(w, h)));
         let _ = overlay.set_position(Position::Physical(PhysicalPosition::new(x, y)));
     }
-    apply_overlay_win32_style(overlay, locked, show);
+    apply_overlay_win32_style(overlay, locked, click_through, show);
 }
 
 /// Parses `locale:` from Riot YAML files while ignoring `default_locale:` and `available_locales:`.
@@ -424,5 +439,13 @@ settings:
             name: "Stridebreaker".into(),
         }];
         assert_eq!(detect_language_from_items(&en_items), Some("en"));
+    }
+
+    #[test]
+    fn test_compute_overlay_click_through() {
+        assert!(compute_overlay_click_through(true, false, false));
+        assert!(!compute_overlay_click_through(true, false, true));
+        assert!(!compute_overlay_click_through(true, true, false));
+        assert!(!compute_overlay_click_through(false, false, false));
     }
 }

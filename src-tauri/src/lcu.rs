@@ -1,5 +1,7 @@
 use crate::lol_api::is_restricted_game_mode;
-use crate::models::{ChampSelectSlot, ChampSelectSnapshot, MatchSnapshot, PlayerSnapshot};
+use crate::models::{
+    ChampSelectSlot, ChampSelectSnapshot, ItemSnapshot, MatchSnapshot, PlayerSnapshot,
+};
 use crate::window_tracker::extract_install_path_from_product_settings;
 use base64::Engine as _;
 use reqwest::Client;
@@ -370,6 +372,7 @@ pub fn normalize_loading_session_json(
             is_dead: false,
             respawn_secs: 0,
             items: vec![],
+            ..Default::default()
         })
     };
 
@@ -419,9 +422,357 @@ pub fn normalize_loading_session_json(
     ))
 }
 
+#[derive(Debug, Clone)]
+pub struct EogMatchData {
+    pub game_id: u64,
+    pub game_mode: String,
+    pub duration_secs: u64,
+    pub win: Option<bool>,
+    pub allies: Vec<PlayerSnapshot>,
+    pub enemies: Vec<PlayerSnapshot>,
+}
+
+fn stat_u32(stats: &Value, key: &str) -> Option<u32> {
+    stats
+        .get(key)
+        .and_then(|v| v.as_u64().or_else(|| v.as_i64().filter(|&x| x >= 0).map(|x| x as u64)))
+        .map(|n| n as u32)
+}
+
+fn stat_items_upper(stats: &Value, item_map: &HashMap<u32, String>) -> Vec<ItemSnapshot> {
+    let mut items = Vec::new();
+    for slot in 0..=6 {
+        let key = format!("ITEM{slot}");
+        if let Some(id) = stat_u32(stats, &key) {
+            if id > 0 {
+                let name = item_map
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Item#{id}"));
+                items.push(ItemSnapshot { id, name });
+            }
+        }
+    }
+    items
+}
+
+fn stat_items_lower(stats: &Value, item_map: &HashMap<u32, String>) -> Vec<ItemSnapshot> {
+    let mut items = Vec::new();
+    for slot in 0..=6 {
+        let key = format!("item{slot}");
+        if let Some(id) = stat_u32(stats, &key) {
+            if id > 0 {
+                let name = item_map
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Item#{id}"));
+                items.push(ItemSnapshot { id, name });
+            }
+        }
+    }
+    items
+}
+
+pub fn normalize_eog_stats_json(
+    val: &Value,
+    champ_map: &HashMap<i64, String>,
+    item_map: &HashMap<u32, String>,
+    preferred_ign: &str,
+) -> Option<EogMatchData> {
+    let teams = val.get("teams")?.as_array()?;
+    if teams.is_empty() {
+        return None;
+    }
+
+    let game_id = val.get("gameId").and_then(|v| v.as_u64()).unwrap_or(0);
+    let game_mode = val
+        .get("gameMode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("CLASSIC")
+        .to_string();
+    let duration_secs = val.get("gameLength").and_then(|v| v.as_u64()).unwrap_or(0);
+
+    let local_player = val.get("localPlayer");
+    let local_puuid = local_player
+        .and_then(|lp| lp.get("puuid"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let local_summ_name = local_player
+        .and_then(|lp| lp.get("summonerName").or_else(|| lp.get("gameName")))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let local_team_id = local_player
+        .and_then(|lp| lp.get("teamId"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+
+    // Determine which team is the ally team
+    let ally_team_idx = teams
+        .iter()
+        .position(|t| {
+            t.get("isPlayerTeam").and_then(|v| v.as_bool()) == Some(true)
+                || (local_team_id > 0
+                    && t.get("teamId").and_then(|v| v.as_i64()) == Some(local_team_id))
+                || t.get("players")
+                    .and_then(|v| v.as_array())
+                    .map(|ps| {
+                        ps.iter().any(|p| {
+                            p.get("isLocalPlayer").and_then(|v| v.as_bool()) == Some(true)
+                                || (!local_puuid.is_empty()
+                                    && p.get("puuid").and_then(|v| v.as_str()) == Some(local_puuid))
+                        })
+                    })
+                    .unwrap_or(false)
+        })
+        .unwrap_or(0);
+
+    let mut allies = Vec::new();
+    let mut enemies = Vec::new();
+    let mut win: Option<bool> = None;
+
+    for (idx, team) in teams.iter().enumerate() {
+        let is_ally = idx == ally_team_idx;
+        let tid = team.get("teamId").and_then(|v| v.as_i64()).unwrap_or(if is_ally { 100 } else { 200 });
+        let team_lbl = if tid == 100 { "ORDER" } else { "CHAOS" };
+        if is_ally {
+            win = team.get("isWinningTeam").and_then(|v| v.as_bool());
+        }
+
+        let Some(players) = team.get("players").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for p in players {
+            let cid = p.get("championId").and_then(|v| v.as_i64()).unwrap_or(0);
+            let champ = p
+                .get("championName")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| lookup_champ(champ_map, cid));
+            let ign = p
+                .get("riotIdGameName")
+                .or_else(|| p.get("gameName"))
+                .or_else(|| p.get("summonerName"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Player")
+                .to_string();
+            let puuid = p.get("puuid").and_then(|v| v.as_str()).unwrap_or("");
+            let is_me = p.get("isLocalPlayer").and_then(|v| v.as_bool()) == Some(true)
+                || (!local_puuid.is_empty() && puuid == local_puuid)
+                || (!local_summ_name.is_empty() && ign.eq_ignore_ascii_case(local_summ_name))
+                || (!preferred_ign.is_empty() && ign.eq_ignore_ascii_case(preferred_ign));
+
+            let pos_raw = p
+                .get("selectedPosition")
+                .or_else(|| p.get("detectedTeamPosition"))
+                .or_else(|| p.get("lane"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+
+            let stats = p.get("stats").unwrap_or(&Value::Null);
+            let kills = stat_u32(stats, "CHAMPIONS_KILLED").unwrap_or(0);
+            let deaths = stat_u32(stats, "NUM_DEATHS").unwrap_or(0);
+            let assists = stat_u32(stats, "ASSISTS").unwrap_or(0);
+            let minions = stat_u32(stats, "MINIONS_KILLED").unwrap_or(0);
+            let jungle = stat_u32(stats, "NEUTRAL_MINIONS_KILLED").unwrap_or(0);
+            let level = stat_u32(stats, "LEVEL")
+                .or_else(|| p.get("level").and_then(|v| v.as_u64()).map(|v| v as u32))
+                .unwrap_or(1);
+
+            if is_me && win.is_none() {
+                win = stats
+                    .get("WIN")
+                    .and_then(|v| v.as_bool().or_else(|| v.as_u64().map(|n| n > 0)));
+            }
+
+            let snap = PlayerSnapshot {
+                in_game_name: ign.clone(),
+                champion: champ.clone(),
+                display_label: format!("{champ} ({ign})"),
+                team: team_lbl.to_string(),
+                is_ally,
+                is_me,
+                position: normalize_lcu_position(pos_raw),
+                level,
+                kills,
+                deaths,
+                assists,
+                cs: minions + jungle,
+                is_dead: false,
+                respawn_secs: 0,
+                items: stat_items_upper(stats, item_map),
+                gold_earned: stat_u32(stats, "GOLD_EARNED"),
+                damage_to_champions: stat_u32(stats, "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS"),
+                damage_taken: stat_u32(stats, "TOTAL_DAMAGE_TAKEN"),
+                vision_score: stat_u32(stats, "VISION_SCORE"),
+                wards_placed: stat_u32(stats, "WARDS_PLACED"),
+                turret_damage: stat_u32(stats, "TOTAL_DAMAGE_DEALT_TO_TURRETS"),
+            };
+
+            if is_ally {
+                allies.push(snap);
+            } else {
+                enemies.push(snap);
+            }
+        }
+    }
+
+    if allies.len() + enemies.len() < 2 {
+        return None;
+    }
+
+    Some(EogMatchData {
+        game_id,
+        game_mode,
+        duration_secs,
+        win,
+        allies,
+        enemies,
+    })
+}
+
+pub fn normalize_match_history_game_json(
+    val: &Value,
+    champ_map: &HashMap<i64, String>,
+    item_map: &HashMap<u32, String>,
+    local_summoner_id: Option<u64>,
+    preferred_ign: &str,
+) -> Option<EogMatchData> {
+    let participants = val.get("participants")?.as_array()?;
+    if participants.is_empty() {
+        return None;
+    }
+
+    let game_id = val.get("gameId").and_then(|v| v.as_u64()).unwrap_or(0);
+    let game_mode = val
+        .get("gameMode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("CLASSIC")
+        .to_string();
+    let duration_secs = val.get("gameDuration").and_then(|v| v.as_u64()).unwrap_or(0);
+
+    // Map participantId -> (ign, summoner_id)
+    let mut id_map: HashMap<u64, (String, u64)> = HashMap::new();
+    if let Some(identities) = val.get("participantIdentities").and_then(|v| v.as_array()) {
+        for ident in identities {
+            let pid = ident.get("participantId").and_then(|v| v.as_u64()).unwrap_or(0);
+            if let Some(pl) = ident.get("player") {
+                let sid = pl.get("summonerId").and_then(|v| v.as_u64()).unwrap_or(0);
+                let ign = pl
+                    .get("gameName")
+                    .or_else(|| pl.get("summonerName"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("Player")
+                    .to_string();
+                id_map.insert(pid, (ign, sid));
+            }
+        }
+    }
+
+    let mut parsed: Vec<(i64, PlayerSnapshot, Option<bool>)> = Vec::new();
+    let mut my_team_id: Option<i64> = None;
+
+    for p in participants {
+        let pid = p.get("participantId").and_then(|v| v.as_u64()).unwrap_or(0);
+        let team_id = p.get("teamId").and_then(|v| v.as_i64()).unwrap_or(100);
+        let cid = p.get("championId").and_then(|v| v.as_i64()).unwrap_or(0);
+        let champ = lookup_champ(champ_map, cid);
+        let (ign, sid) = id_map
+            .get(&pid)
+            .cloned()
+            .unwrap_or_else(|| (format!("Player#{pid}"), 0));
+
+        let is_me = (local_summoner_id.is_some() && Some(sid) == local_summoner_id)
+            || (!preferred_ign.is_empty() && ign.eq_ignore_ascii_case(preferred_ign));
+        if is_me {
+            my_team_id = Some(team_id);
+        }
+
+        let stats = p.get("stats").unwrap_or(&Value::Null);
+        let lane_raw = p
+            .get("timeline")
+            .and_then(|tl| tl.get("lane"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let role_raw = p
+            .get("timeline")
+            .and_then(|tl| tl.get("role"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let pos = if lane_raw.eq_ignore_ascii_case("BOTTOM") && role_raw.to_uppercase().contains("SUPPORT") {
+            "SUP".to_string()
+        } else {
+            normalize_lcu_position(lane_raw)
+        };
+
+        let minions = stat_u32(stats, "totalMinionsKilled").unwrap_or(0);
+        let jungle = stat_u32(stats, "neutralMinionsKilled").unwrap_or(0);
+        let p_win = stats.get("win").and_then(|v| v.as_bool());
+
+        let snap = PlayerSnapshot {
+            in_game_name: ign.clone(),
+            champion: champ.clone(),
+            display_label: format!("{champ} ({ign})"),
+            team: if team_id == 100 { "ORDER" } else { "CHAOS" }.to_string(),
+            is_ally: false,
+            is_me,
+            position: pos,
+            level: stat_u32(stats, "champLevel").unwrap_or(1),
+            kills: stat_u32(stats, "kills").unwrap_or(0),
+            deaths: stat_u32(stats, "deaths").unwrap_or(0),
+            assists: stat_u32(stats, "assists").unwrap_or(0),
+            cs: minions + jungle,
+            is_dead: false,
+            respawn_secs: 0,
+            items: stat_items_lower(stats, item_map),
+            gold_earned: stat_u32(stats, "goldEarned"),
+            damage_to_champions: stat_u32(stats, "totalDamageDealtToChampions"),
+            damage_taken: stat_u32(stats, "totalDamageTaken"),
+            vision_score: stat_u32(stats, "visionScore"),
+            wards_placed: stat_u32(stats, "wardsPlaced"),
+            turret_damage: stat_u32(stats, "damageDealtToTurrets"),
+        };
+        parsed.push((team_id, snap, p_win));
+    }
+
+    let ally_tid = my_team_id.unwrap_or(100);
+    let mut allies = Vec::new();
+    let mut enemies = Vec::new();
+    let mut win: Option<bool> = None;
+
+    for (tid, mut snap, p_win) in parsed {
+        if tid == ally_tid {
+            snap.is_ally = true;
+            if win.is_none() {
+                win = p_win;
+            }
+            allies.push(snap);
+        } else {
+            snap.is_ally = false;
+            enemies.push(snap);
+        }
+    }
+
+    if allies.len() + enemies.len() < 2 {
+        return None;
+    }
+
+    Some(EogMatchData {
+        game_id,
+        game_mode,
+        duration_secs,
+        win,
+        allies,
+        enemies,
+    })
+}
+
 pub struct LcuClient {
     http: Client,
     champ_names: HashMap<i64, String>,
+    item_names: HashMap<u32, String>,
 }
 
 impl LcuClient {
@@ -434,6 +785,7 @@ impl LcuClient {
         Self {
             http,
             champ_names: HashMap::new(),
+            item_names: HashMap::new(),
         }
     }
 
@@ -484,6 +836,24 @@ impl LcuClient {
         }
     }
 
+    pub async fn ensure_item_map(&mut self, creds: &LcuCredentials) {
+        if !self.item_names.is_empty() {
+            return;
+        }
+        if let Some(Value::Array(items)) = self
+            .get_json(creds, "/lol-game-data/assets/v1/items.json")
+            .await
+        {
+            for item in items {
+                let id = item.get("id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                if id > 0 && !name.is_empty() {
+                    self.item_names.insert(id, name.to_string());
+                }
+            }
+        }
+    }
+
     pub async fn fetch_gameflow_phase(&self, creds: &LcuCredentials) -> Option<String> {
         let val = self
             .get_json(creds, "/lol-gameflow/v1/gameflow-phase")
@@ -510,6 +880,71 @@ impl LcuClient {
             .get_json(creds, "/lol-summoner/v1/current-summoner")
             .await;
         normalize_loading_session_json(&session, summoner.as_ref(), &self.champ_names, preferred_ign)
+    }
+
+    pub async fn fetch_post_match_eog(
+        &mut self,
+        creds: &LcuCredentials,
+        preferred_ign: &str,
+        game_id_hint: Option<u64>,
+    ) -> Option<EogMatchData> {
+        self.ensure_champion_map(creds).await;
+        self.ensure_item_map(creds).await;
+
+        if let Some(eog_val) = self
+            .get_json(creds, "/lol-end-of-game/v1/eog-stats-block")
+            .await
+        {
+            if let Some(parsed) =
+                normalize_eog_stats_json(&eog_val, &self.champ_names, &self.item_names, preferred_ign)
+            {
+                return Some(parsed);
+            }
+        }
+
+        let summoner = self
+            .get_json(creds, "/lol-summoner/v1/current-summoner")
+            .await;
+        let local_sid = summoner
+            .as_ref()
+            .and_then(|s| s.get("summonerId"))
+            .and_then(|v| v.as_u64());
+
+        let mut gid = game_id_hint.filter(|&id| id > 0);
+        if gid.is_none() {
+            if let Some(hist) = self
+                .get_json(
+                    creds,
+                    "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=1",
+                )
+                .await
+            {
+                gid = hist
+                    .get("games")
+                    .and_then(|g| g.get("games"))
+                    .and_then(|arr| arr.as_array())
+                    .and_then(|arr| arr.first())
+                    .and_then(|m| m.get("gameId"))
+                    .and_then(|v| v.as_u64());
+            }
+        }
+
+        if let Some(id) = gid {
+            let path = format!("/lol-match-history/v1/games/{id}");
+            if let Some(mh_val) = self.get_json(creds, &path).await {
+                if let Some(parsed) = normalize_match_history_game_json(
+                    &mh_val,
+                    &self.champ_names,
+                    &self.item_names,
+                    local_sid,
+                    preferred_ign,
+                ) {
+                    return Some(parsed);
+                }
+            }
+        }
+
+        None
     }
 }
 
@@ -611,5 +1046,153 @@ mod tests {
         assert_eq!(snap.allies.len(), 2);
         assert_eq!(snap.enemies.len(), 2);
         assert_eq!(snap.me.unwrap().champion, "Garen");
+    }
+
+    #[test]
+    fn test_normalize_eog_stats_json() {
+        let eog: Value = serde_json::from_str(
+            r#"{
+              "gameId": 776655,
+              "gameMode": "CLASSIC",
+              "gameLength": 1680,
+              "localPlayer": { "summonerName": "NamPE15", "teamId": 100, "puuid": "p-me" },
+              "teams": [
+                {
+                  "teamId": 100,
+                  "isPlayerTeam": true,
+                  "isWinningTeam": true,
+                  "players": [
+                    {
+                      "championId": 86,
+                      "riotIdGameName": "NamPE15",
+                      "puuid": "p-me",
+                      "selectedPosition": "TOP",
+                      "stats": {
+                        "CHAMPIONS_KILLED": 8,
+                        "NUM_DEATHS": 2,
+                        "ASSISTS": 7,
+                        "MINIONS_KILLED": 195,
+                        "NEUTRAL_MINIONS_KILLED": 15,
+                        "LEVEL": 16,
+                        "GOLD_EARNED": 14200,
+                        "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": 28400,
+                        "TOTAL_DAMAGE_TAKEN": 25100,
+                        "VISION_SCORE": 24,
+                        "WARDS_PLACED": 9,
+                        "TOTAL_DAMAGE_DEALT_TO_TURRETS": 6500,
+                        "ITEM0": 6631,
+                        "ITEM1": 3047
+                      }
+                    }
+                  ]
+                },
+                {
+                  "teamId": 200,
+                  "isPlayerTeam": false,
+                  "isWinningTeam": false,
+                  "players": [
+                    {
+                      "championId": 68,
+                      "riotIdGameName": "RumbleFoe",
+                      "puuid": "p-enemy",
+                      "selectedPosition": "TOP",
+                      "stats": {
+                        "CHAMPIONS_KILLED": 3,
+                        "NUM_DEATHS": 6,
+                        "ASSISTS": 4,
+                        "MINIONS_KILLED": 160,
+                        "NEUTRAL_MINIONS_KILLED": 0,
+                        "LEVEL": 14,
+                        "GOLD_EARNED": 10500,
+                        "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": 19200,
+                        "TOTAL_DAMAGE_TAKEN": 22000,
+                        "VISION_SCORE": 15,
+                        "WARDS_PLACED": 6,
+                        "ITEM0": 3157
+                      }
+                    }
+                  ]
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let items = HashMap::from([(6631u32, "Stridebreaker".into()), (3047u32, "Plated Steelcaps".into()), (3157u32, "Zhonya's Hourglass".into())]);
+        let parsed = normalize_eog_stats_json(&eog, &sample_champ_map(), &items, "NamPE15").expect("eog");
+        assert_eq!(parsed.win, Some(true));
+        assert_eq!(parsed.allies.len(), 1);
+        assert_eq!(parsed.enemies.len(), 1);
+        let me = &parsed.allies[0];
+        assert!(me.is_me);
+        assert_eq!(me.cs, 210);
+        assert_eq!(me.gold_earned, Some(14200));
+        assert_eq!(me.damage_to_champions, Some(28400));
+        assert_eq!(me.vision_score, Some(24));
+        assert_eq!(me.items[0].name, "Stridebreaker");
+    }
+
+    #[test]
+    fn test_normalize_match_history_game_json() {
+        let mh: Value = serde_json::from_str(
+            r#"{
+              "gameId": 889900,
+              "gameMode": "CLASSIC",
+              "gameDuration": 1500,
+              "participantIdentities": [
+                { "participantId": 1, "player": { "summonerId": 111, "gameName": "NamPE15" } },
+                { "participantId": 2, "player": { "summonerId": 222, "gameName": "AhriEnemy" } }
+              ],
+              "participants": [
+                {
+                  "participantId": 1,
+                  "teamId": 100,
+                  "championId": 86,
+                  "timeline": { "lane": "TOP", "role": "SOLO" },
+                  "stats": {
+                    "win": false,
+                    "champLevel": 15,
+                    "kills": 5,
+                    "deaths": 4,
+                    "assists": 3,
+                    "totalMinionsKilled": 180,
+                    "neutralMinionsKilled": 8,
+                    "goldEarned": 11800,
+                    "totalDamageDealtToChampions": 21500,
+                    "totalDamageTaken": 24000,
+                    "visionScore": 19,
+                    "wardsPlaced": 7,
+                    "damageDealtToTurrets": 3100,
+                    "item0": 6631
+                  }
+                },
+                {
+                  "participantId": 2,
+                  "teamId": 200,
+                  "championId": 103,
+                  "timeline": { "lane": "MIDDLE", "role": "SOLO" },
+                  "stats": {
+                    "win": true,
+                    "champLevel": 16,
+                    "kills": 9,
+                    "deaths": 2,
+                    "assists": 8,
+                    "totalMinionsKilled": 205,
+                    "neutralMinionsKilled": 12,
+                    "goldEarned": 14900,
+                    "totalDamageDealtToChampions": 31000,
+                    "visionScore": 28,
+                    "item0": 6655
+                  }
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let items = HashMap::from([(6631u32, "Chùy Phản Kích".into()), (6655u32, "Luden's Companion".into())]);
+        let parsed = normalize_match_history_game_json(&mh, &sample_champ_map(), &items, Some(111), "NamPE15").expect("mh");
+        assert_eq!(parsed.win, Some(false));
+        assert_eq!(parsed.allies[0].damage_to_champions, Some(21500));
+        assert_eq!(parsed.enemies[0].vision_score, Some(28));
+        assert_eq!(parsed.enemies[0].items[0].name, "Luden's Companion");
     }
 }

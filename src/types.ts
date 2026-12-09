@@ -146,6 +146,12 @@ export interface PlayerSnapshot {
   isDead: boolean;
   respawnSecs: number;
   items: ItemSnapshot[];
+  goldEarned?: number | null;
+  damageToChampions?: number | null;
+  damageTaken?: number | null;
+  visionScore?: number | null;
+  wardsPlaced?: number | null;
+  turretDamage?: number | null;
 }
 
 export interface ObjectiveSummary {
@@ -248,13 +254,15 @@ export interface MatchSummary {
   goalsFailed: number;
   goalsPending: number;
   timeline: TimelineCheckpoint[];
-  insightStatus: "generating" | "ready" | "error" | string;
+  insightStatus: "idle" | "generating" | "ready" | "error" | string;
   insightModel: string;
   insightLatencyMs?: number | null;
   insightError?: string | null;
   aiInsight?: PostMatchInsight | null;
   markdown: string;
   generatedAt: string;
+  matchResult?: string | null;
+  eogEnriched?: boolean;
 }
 
 export interface LolWindowInfo {

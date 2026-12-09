@@ -1,6 +1,6 @@
 use crate::events::EventTracker;
 use crate::input::{now_epoch_ms, InputMonitor};
-use crate::lcu::{discover_lockfile, LcuClient};
+use crate::lcu::{discover_lockfile, EogMatchData, LcuClient};
 use crate::llm::{
     analyze_champ_select_stateless, answer_voice_out_of_game, build_strat_prompt,
     generate_post_match_insight, parse_strat_response_ex, MatchConversation, StratLlmPayload,
@@ -8,14 +8,14 @@ use crate::llm::{
 use crate::lol_api::{build_lol_http_client, fetch_live_game, normalize_snapshot};
 use crate::models::{
     AgyModelOption, AppConfig, BuildPathItem, ChampSelectAdvice, ChampSelectSnapshot, EngineStatus,
-    LolWindowInfo, MatchSnapshot, MatchSummary, StratCall, TimelineCheckpoint, TrackedEvent,
-    UiBootstrapState,
+    LolWindowInfo, MatchSnapshot, MatchSummary, PlayerSnapshot, StratCall, TimelineCheckpoint,
+    TrackedEvent, UiBootstrapState,
 };
 use crate::tts::TtsEngine;
 use crate::voice;
 use crate::window_tracker::{
-    apply_overlay_win32_style, detect_language_from_items, detect_lol_game_language,
-    detect_lol_window, position_overlay_for_lol,
+    apply_overlay_win32_style, compute_overlay_click_through, detect_language_from_items,
+    detect_lol_game_language, detect_lol_window, position_overlay_for_lol,
 };
 use chrono::Local;
 use std::collections::HashSet;
@@ -56,6 +56,7 @@ pub struct SharedCoachState {
     pub overlay_peek_until_ms: Arc<AtomicU64>,
     pub loading_prep_done: Arc<AtomicBool>,
     pub prepped_fountain_tts: RwLock<Option<String>>,
+    pub last_game_id: Arc<AtomicU64>,
     pub cached_agy_models: RwLock<Vec<AgyModelOption>>,
     pub input_monitor: RwLock<Option<Arc<InputMonitor>>>,
     pub strat_tx: RwLock<Option<mpsc::UnboundedSender<StratSignal>>>,
@@ -90,6 +91,7 @@ impl SharedCoachState {
             overlay_peek_until_ms: Arc::new(AtomicU64::new(0)),
             loading_prep_done: Arc::new(AtomicBool::new(false)),
             prepped_fountain_tts: RwLock::new(None),
+            last_game_id: Arc::new(AtomicU64::new(0)),
             cached_agy_models: RwLock::new(Vec::new()),
             input_monitor: RwLock::new(None),
             strat_tx: RwLock::new(None),
@@ -113,20 +115,84 @@ impl SharedCoachState {
     }
 }
 
+fn merge_live_metadata(
+    eog_players: Vec<PlayerSnapshot>,
+    live_players: &[PlayerSnapshot],
+) -> Vec<PlayerSnapshot> {
+    eog_players
+        .into_iter()
+        .map(|mut ep| {
+            let live_match = live_players.iter().find(|lp| {
+                (!ep.in_game_name.is_empty()
+                    && lp.in_game_name.eq_ignore_ascii_case(&ep.in_game_name))
+                    || (!ep.champion.is_empty() && lp.champion.eq_ignore_ascii_case(&ep.champion))
+            });
+            if let Some(lp) = live_match {
+                if ep.position.is_empty() && !lp.position.is_empty() {
+                    ep.position = lp.position.clone();
+                }
+                if !lp.display_label.is_empty() && ep.champion.starts_with("Champ#") {
+                    ep.champion = lp.champion.clone();
+                    ep.display_label = lp.display_label.clone();
+                }
+                if ep.items.is_empty() && !lp.items.is_empty() {
+                    ep.items = lp.items.clone();
+                }
+                if lp.is_me {
+                    ep.is_me = true;
+                }
+            }
+            ep
+        })
+        .collect()
+}
+
 pub fn build_initial_match_summary(
     last_snap: &MatchSnapshot,
     events: Vec<TrackedEvent>,
     goals: Vec<StratCall>,
     timeline: Vec<TimelineCheckpoint>,
     insight_model: String,
+    eog: Option<EogMatchData>,
 ) -> MatchSummary {
-    let me = last_snap.me.as_ref();
+    let eog_enriched = eog.is_some();
+    let match_result = eog
+        .as_ref()
+        .and_then(|d| d.win)
+        .map(|w| if w { "WIN".to_string() } else { "LOSS".to_string() });
+
+    let (allies, enemies, duration_secs, game_mode) = if let Some(d) = eog {
+        let merged_allies = merge_live_metadata(d.allies, &last_snap.allies);
+        let merged_enemies = merge_live_metadata(d.enemies, &last_snap.enemies);
+        let dur = if d.duration_secs > 0 {
+            d.duration_secs
+        } else {
+            last_snap.game_time_secs
+        };
+        let mode = if d.game_mode.is_empty() {
+            last_snap.game_mode.clone()
+        } else {
+            d.game_mode
+        };
+        (merged_allies, merged_enemies, dur, mode)
+    } else {
+        (
+            last_snap.allies.clone(),
+            last_snap.enemies.clone(),
+            last_snap.game_time_secs,
+            last_snap.game_mode.clone(),
+        )
+    };
+
+    let me = allies
+        .iter()
+        .find(|p| p.is_me)
+        .or_else(|| last_snap.me.as_ref());
     let cs = me.map(|m| m.cs).unwrap_or(0);
-    let duration_secs = last_snap.game_time_secs;
     let mins = (duration_secs as f64 / 60.0).max(0.1);
     let cs_per_min = ((cs as f64 / mins) * 10.0).round() / 10.0;
 
-    let team_kills: u32 = last_snap.allies.iter().map(|p| p.kills).sum();
+    let team_kills: u32 = allies.iter().map(|p| p.kills).sum();
     let my_ka = me.map(|m| m.kills + m.assists).unwrap_or(0);
     let kill_participation_pct = if team_kills > 0 {
         ((my_ka as f64 / team_kills as f64) * 100.0).round().min(100.0) as u32
@@ -145,24 +211,32 @@ pub fn build_initial_match_summary(
         }
     }
 
+    let duration_str = format!("{:02}:{:02}", duration_secs / 60, duration_secs % 60);
+
     MatchSummary {
         champion: me.map(|m| m.champion.clone()).unwrap_or_default(),
         in_game_name: me
             .map(|m| m.in_game_name.clone())
             .unwrap_or_else(|| "NamPE15".into()),
-        game_mode: last_snap.game_mode.clone(),
+        game_mode,
         kda: me
             .map(|m| format!("{}/{}/{}", m.kills, m.deaths, m.assists))
             .unwrap_or_else(|| "0/0/0".into()),
         cs,
         cs_per_min,
-        final_gold: last_snap.current_gold,
+        final_gold: me
+            .and_then(|m| m.gold_earned)
+            .unwrap_or(last_snap.current_gold),
         kill_participation_pct,
-        duration: last_snap.game_time.clone(),
+        duration: if duration_secs > 0 {
+            duration_str
+        } else {
+            last_snap.game_time.clone()
+        },
         duration_secs,
         my_items: me.map(|m| m.items.clone()).unwrap_or_default(),
-        allies: last_snap.allies.clone(),
-        enemies: last_snap.enemies.clone(),
+        allies,
+        enemies,
         objectives: last_snap.recent_objectives.clone(),
         events,
         goals,
@@ -170,13 +244,15 @@ pub fn build_initial_match_summary(
         goals_failed,
         goals_pending,
         timeline,
-        insight_status: "generating".to_string(),
+        insight_status: "idle".to_string(),
         insight_model,
         insight_latency_ms: None,
         insight_error: None,
         ai_insight: None,
         markdown: String::new(),
         generated_at: Local::now().format("%H:%M:%S").to_string(),
+        match_result,
+        eog_enriched,
     }
 }
 
@@ -308,7 +384,10 @@ async fn trigger_overlay_peek(
         .store(expires_at, Ordering::Relaxed);
 
     let locked = state.overlay_locked.load(Ordering::Relaxed);
+    let manual_show = state.overlay_manual_show.load(Ordering::Relaxed);
     let custom_pos = state.overlay_custom_position.load(Ordering::Relaxed);
+    let tab_held = input_monitor.is_tab_held();
+    let click_through = compute_overlay_click_through(locked, manual_show, tab_held);
     let lol_win = state.status.read().await.lol_window.clone();
     let lol_minimized = lol_win
         .as_ref()
@@ -317,9 +396,9 @@ async fn trigger_overlay_peek(
     if !lol_minimized {
         if let Some(overlay) = app.get_webview_window("overlay") {
             if let Some(w) = lol_win.as_ref().filter(|w| w.found) {
-                position_overlay_for_lol(&overlay, w, locked, custom_pos, true);
+                position_overlay_for_lol(&overlay, w, locked, custom_pos, click_through, true);
             } else {
-                apply_overlay_win32_style(&overlay, locked, true);
+                apply_overlay_win32_style(&overlay, locked, click_through, true);
             }
             let _ = overlay.show();
         }
@@ -570,6 +649,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         tab_held,
                         peek_active,
                     );
+                    let click_through = compute_overlay_click_through(locked, manual_show, tab_held);
                     let mut overlay_vis_state = state_api.status.read().await.overlay_visible;
                     if let Some(overlay) = app_api.get_webview_window("overlay") {
                         if let Some(ref win_info) = last_lol_win {
@@ -582,6 +662,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                     win_info,
                                     locked,
                                     custom_pos,
+                                    click_through,
                                     should_show,
                                 );
                             }
@@ -591,7 +672,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                             overlay_vis_state = false;
                         } else if should_show && !overlay_vis_state {
                             if last_lol_win.is_none() {
-                                apply_overlay_win32_style(&overlay, locked, true);
+                                apply_overlay_win32_style(&overlay, locked, click_through, true);
                             }
                             overlay_vis_state = true;
                         } else if !should_show {
@@ -829,6 +910,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                         }
                                         if prepped_loading_game_id != Some(gid) {
                                             prepped_loading_game_id = Some(gid);
+                                            state_api.last_game_id.store(gid, Ordering::Relaxed);
                                             state_api
                                                 .loading_prep_done
                                                 .store(false, Ordering::Relaxed);
@@ -931,12 +1013,20 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 held,
                 peek_active,
             );
+            let click_through = compute_overlay_click_through(locked, manual_show, held);
             if let Some(overlay) = app_tab_ov.get_webview_window("overlay") {
                 if should_show {
                     if let Some(ref w) = lol_win {
-                        position_overlay_for_lol(&overlay, w, locked, custom_pos, true);
+                        position_overlay_for_lol(
+                            &overlay,
+                            w,
+                            locked,
+                            custom_pos,
+                            click_through,
+                            true,
+                        );
                     } else {
-                        apply_overlay_win32_style(&overlay, locked, true);
+                        apply_overlay_win32_style(&overlay, locked, click_through, true);
                     }
                 } else {
                     let _ = overlay.hide();
@@ -1213,10 +1303,40 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 goal_seq = 0;
 
                 let vi_tts = state_strat.tts.is_vietnamese();
-                let insight_model = state_strat.config.read().await.insight_model.clone();
+                let (insight_model, player_name_cfg) = {
+                    let c = state_strat.config.read().await;
+                    (c.insight_model.clone(), c.player_name.clone())
+                };
                 let events_snap = state_strat.events.read().await.clone();
                 let goals_snap = state_strat.strats.read().await.clone();
                 let timeline_snap = state_strat.timeline.read().await.clone();
+
+                // Fetch complete 10-player End-of-Game stats from local LCU API before emitting overview
+                let gid_hint = {
+                    let v = state_strat.last_game_id.load(Ordering::Relaxed);
+                    if v > 0 { Some(v) } else { None }
+                };
+                let mut eog_data: Option<EogMatchData> = None;
+                let mut eog_lcu = LcuClient::new();
+                for attempt in 0..10 {
+                    if attempt > 0 {
+                        tokio::time::sleep(Duration::from_millis(800)).await;
+                    }
+                    if let Some(creds) = tokio::task::spawn_blocking(discover_lockfile)
+                        .await
+                        .ok()
+                        .flatten()
+                    {
+                        if let Some(fetched) = eog_lcu
+                            .fetch_post_match_eog(&creds, &player_name_cfg, gid_hint)
+                            .await
+                        {
+                            eog_data = Some(fetched);
+                            break;
+                        }
+                    }
+                }
+                state_strat.last_game_id.store(0, Ordering::Relaxed);
 
                 let initial_summary = build_initial_match_summary(
                     &last_snap,
@@ -1224,23 +1344,18 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     goals_snap,
                     timeline_snap,
                     insight_model,
+                    eog_data,
                 );
                 *state_strat.summary.write().await = Some(initial_summary.clone());
                 let _ = app_strat.emit("lol:summary", initial_summary);
                 state_strat.tts.speak_async(
                     if vi_tts {
-                        "Hết trận, đang tạo phân tích chuyên sâu"
+                        "Hết trận, đã có tổng kết trận đấu"
                     } else {
-                        "Match ended, generating analysis"
+                        "Match ended, overview is ready"
                     },
                     true,
                 );
-
-                let app_ins = app_strat.clone();
-                let state_ins = state_strat.clone();
-                tokio::spawn(async move {
-                    run_post_match_insight_task(app_ins, state_ins).await;
-                });
 
                 // Pre-warm a clean session for the next match
                 let next_model = state_strat.config.read().await.strat_model.clone();
@@ -1687,6 +1802,7 @@ mod tests {
                 id: 3006,
                 name: "Berserker's Greaves".into(),
             }],
+            ..Default::default()
         };
         MatchSnapshot {
             in_game: true,

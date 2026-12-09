@@ -250,7 +250,7 @@ pub struct ItemSnapshot {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerSnapshot {
     pub in_game_name: String,
@@ -268,6 +268,18 @@ pub struct PlayerSnapshot {
     pub is_dead: bool,
     pub respawn_secs: u32,
     pub items: Vec<ItemSnapshot>,
+    #[serde(default)]
+    pub gold_earned: Option<u32>,
+    #[serde(default)]
+    pub damage_to_champions: Option<u32>,
+    #[serde(default)]
+    pub damage_taken: Option<u32>,
+    #[serde(default)]
+    pub vision_score: Option<u32>,
+    #[serde(default)]
+    pub wards_placed: Option<u32>,
+    #[serde(default)]
+    pub turret_damage: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -395,13 +407,17 @@ pub struct MatchSummary {
     pub goals_failed: usize,
     pub goals_pending: usize,
     pub timeline: Vec<TimelineCheckpoint>,
-    pub insight_status: String, // "generating" | "ready" | "error"
+    pub insight_status: String, // "idle" | "generating" | "ready" | "error"
     pub insight_model: String,
     pub insight_latency_ms: Option<u64>,
     pub insight_error: Option<String>,
     pub ai_insight: Option<PostMatchInsight>,
     pub markdown: String,
     pub generated_at: String,
+    #[serde(default)]
+    pub match_result: Option<String>, // "WIN" | "LOSS"
+    #[serde(default)]
+    pub eog_enriched: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

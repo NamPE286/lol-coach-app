@@ -127,6 +127,7 @@ pub fn normalize_snapshot(raw: &AllGameData, preferred_ign: &str) -> Option<Matc
             is_dead: p.is_dead,
             respawn_secs: p.respawn_timer.round().max(0.0) as u32,
             items,
+            ..Default::default()
         };
 
         if is_me {

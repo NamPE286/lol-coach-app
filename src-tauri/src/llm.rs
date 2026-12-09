@@ -892,11 +892,7 @@ pub fn extract_json_object(raw: &str) -> Option<String> {
     None
 }
 
-pub fn build_post_match_dossier_prompt(
-    summary: &MatchSummary,
-    ui_lang: &str,
-    game_lang: &str,
-) -> String {
+fn format_post_match_dossier(summary: &MatchSummary) -> (String, String) {
     let my_items_str = if summary.my_items.is_empty() {
         "None".to_string()
     } else {
@@ -921,8 +917,32 @@ pub fn build_post_match_dossier_prompt(
                     .map(|i| i.name.as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
+                let mut extra = Vec::new();
+                if let Some(g) = p.gold_earned {
+                    extra.push(format!("GoldEarned:{g}"));
+                }
+                if let Some(d) = p.damage_to_champions {
+                    extra.push(format!("DmgToChamps:{d}"));
+                }
+                if let Some(t) = p.damage_taken {
+                    extra.push(format!("DmgTaken:{t}"));
+                }
+                if let Some(v) = p.vision_score {
+                    extra.push(format!("Vision:{v}"));
+                }
+                if let Some(w) = p.wards_placed {
+                    extra.push(format!("Wards:{w}"));
+                }
+                if let Some(td) = p.turret_damage {
+                    extra.push(format!("TurretDmg:{td}"));
+                }
+                let extra_str = if extra.is_empty() {
+                    String::new()
+                } else {
+                    format!(" | {}", extra.join(" "))
+                };
                 format!(
-                    "- {} | {} Lv{} | KDA {}/{}/{} | {} CS | Items: [{}]",
+                    "- {} | {} Lv{} | KDA {}/{}/{} | {} CS{} | Items: [{}]",
                     safe_player_label(p),
                     if p.position.is_empty() { "FLEX" } else { &p.position },
                     p.level,
@@ -930,6 +950,7 @@ pub fn build_post_match_dossier_prompt(
                     p.deaths,
                     p.assists,
                     p.cs,
+                    extra_str,
                     items
                 )
             })
@@ -1004,6 +1025,53 @@ pub fn build_post_match_dossier_prompt(
             .join("\n")
     };
 
+    let safe_champ = sanitize_prompt_name(&summary.champion);
+    let safe_ign = sanitize_prompt_name(&summary.in_game_name);
+
+    let result_label = summary.match_result.as_deref().unwrap_or("UNKNOWN");
+    let dossier = format!(
+        "=== MATCH HEADER ===\n\
+Player: {} ({}) | Result: {} | Mode: {} | Duration: {}\n\
+Final Stats: KDA {} | {} CS ({:.1}/min) | Kill Participation {}% | Gold {}g\n\
+Final Items: [{}]\n\n\
+=== ALLIES ===\n{}\n\n\
+=== ENEMIES ===\n{}\n\n\
+=== MINUTE TIMELINE ===\n{}\n\n\
+=== MAJOR OBJECTIVES ===\n{}\n\n\
+=== TRACKED EVENTS CHRONOLOGY ===\n{}\n\n\
+=== TACTICAL GOALS EXECUTION ({} completed, {} failed, {} pending) ===\n{}",
+        safe_champ,
+        safe_ign,
+        result_label,
+        summary.game_mode,
+        summary.duration,
+        summary.kda,
+        summary.cs,
+        summary.cs_per_min,
+        summary.kill_participation_pct,
+        summary.final_gold,
+        my_items_str,
+        fmt_roster(&summary.allies),
+        fmt_roster(&summary.enemies),
+        timeline_str,
+        objectives_str,
+        events_str,
+        summary.goals_completed,
+        summary.goals_failed,
+        summary.goals_pending,
+        goals_str
+    );
+
+    (dossier, my_items_str)
+}
+
+pub fn build_post_match_dossier_prompt(
+    summary: &MatchSummary,
+    ui_lang: &str,
+    game_lang: &str,
+) -> String {
+    let (dossier, my_items_str) = format_post_match_dossier(summary);
+
     let is_en_ui = ui_lang.eq_ignore_ascii_case("en");
     let prose_lang = if is_en_ui { "ENGLISH" } else { "VIETNAMESE" };
     let term_rule = if game_lang.eq_ignore_ascii_case("vi") {
@@ -1066,39 +1134,54 @@ REQUIREMENTS:\n\
 3. Reference real timestamps, KDA/CS/Gold milestones, team comps, objectives, and tactical goals from the dossier below.\n\
 4. Reply STRICTLY as ONE raw JSON object (no markdown fences) with this exact schema:\n\
 {schema_block}\n\n\
-=== MATCH HEADER ===\n\
-Player: {} ({}) | Mode: {} | Duration: {}\n\
-Final Stats: KDA {} | {} CS ({:.1}/min) | Kill Participation {}% | Unspent Gold {}g\n\
-Final Items: [{}]\n\n\
-=== ALLIES ===\n{}\n\n\
-=== ENEMIES ===\n{}\n\n\
-=== MINUTE TIMELINE ===\n{}\n\n\
-=== MAJOR OBJECTIVES ===\n{}\n\n\
-=== TRACKED EVENTS CHRONOLOGY ===\n{}\n\n\
-=== TACTICAL GOALS EXECUTION ({} completed, {} failed, {} pending) ===\n{}\n\n\
+{dossier}\n\n\
 Respond with ONE JSON object now.",
         safe_champ,
         safe_ign,
-        safe_champ,
-        safe_ign,
-        summary.game_mode,
-        summary.duration,
-        summary.kda,
-        summary.cs,
-        summary.cs_per_min,
-        summary.kill_participation_pct,
-        summary.final_gold,
-        my_items_str,
-        fmt_roster(&summary.allies),
-        fmt_roster(&summary.enemies),
-        timeline_str,
-        objectives_str,
-        events_str,
-        summary.goals_completed,
-        summary.goals_failed,
-        summary.goals_pending,
-        goals_str
     )
+}
+
+pub fn build_post_match_copy_prompt(
+    summary: &MatchSummary,
+    ui_lang: &str,
+    game_lang: &str,
+) -> String {
+    let (dossier, _) = format_post_match_dossier(summary);
+    let safe_champ = sanitize_prompt_name(&summary.champion);
+    let safe_ign = sanitize_prompt_name(&summary.in_game_name);
+    let term_rule = if game_lang.eq_ignore_ascii_case("vi") {
+        "Keep League of Legends item, champion, ability, and objective names in VIETNAMESE matching the Vietnamese LoL client."
+    } else {
+        "Keep League of Legends item and objective names in ENGLISH."
+    };
+
+    if ui_lang.eq_ignore_ascii_case("en") {
+        format!(
+            "You are a Challenger League of Legends Analyst reviewing {safe_champ} ({safe_ign})'s completed match.\n\
+{term_rule}\n\
+Based strictly on the full match dossier below, provide a structured, actionable post-match review in Markdown with these sections:\n\
+1. **Overall Grade (S/A+/A/B+/B/C/D) & Headline** (1-2 sentences)\n\
+2. **Phase-by-Phase Breakdown** (Early 0-14m, Mid 14-25m, Late 25m+ citing exact timestamps, CS/Gold/KDA milestones)\n\
+3. **Top 3 Strengths** (cite real match events)\n\
+4. **Top 3 Mistakes / Turning Points** (with timestamps & macro fix)\n\
+5. **Goal Execution & Itemization Review** (evaluate build choices vs enemy team comp)\n\
+6. **Next-Game Macro Priorities** (2-3 concrete habits to focus on)\n\n\
+{dossier}"
+        )
+    } else {
+        format!(
+            "Bạn là Chuyên gia Phân tích Liên Minh Huyền Thoại bậc Thách Đấu đang review trận đấu vừa kết thúc của {safe_champ} ({safe_ign}).\n\
+{term_rule}\n\
+Dựa trên đầy đủ dữ liệu trận đấu dưới đây, hãy viết bài review chi tiết, sắc sảo bằng **Tiếng Việt** theo cấu trúc Markdown gồm:\n\
+1. **Chấm điểm (S/A+/A/B+/B/C/D) & Nhận định tổng quan** (1-2 câu trọng tâm)\n\
+2. **Diễn biến theo từng giai đoạn** (Đầu trận 0-14p, Giữa trận 14-25p, Cuối trận 25p+, dẫn chứng mốc thời gian, CS/Vàng/KDA thực tế)\n\
+3. **3 Điểm làm tốt** (dẫn chứng từ sự kiện trong trận)\n\
+4. **3 Sai lầm / Bước ngoặt cần sửa** (kèm mốc thời gian & hướng xử lý macro tốt hơn)\n\
+5. **Đánh giá Mục tiêu Coach & Lối lên đồ** (so với đội hình địch)\n\
+6. **Kế hoạch ưu tiên cho trận sau** (2-3 việc cụ thể cần tập trung)\n\n\
+{dossier}"
+        )
+    }
 }
 
 pub fn format_insight_markdown(ins: &PostMatchInsight) -> String {
@@ -1574,6 +1657,7 @@ mod tests {
             is_dead: false,
             respawn_secs: 0,
             items: vec![],
+            ..Default::default()
         };
         let snap = MatchSnapshot {
             in_game: true,
@@ -1624,5 +1708,78 @@ mod tests {
         assert!(prompt_en.contains("Gustwalker Hatchling"));
         assert!(prompt_en.contains("Scorchclaw Pup"));
         assert!(prompt_en.contains("Mosstomper Seedling"));
+    }
+
+    #[test]
+    fn test_build_post_match_copy_prompt_contains_match_data() {
+        let me = crate::models::PlayerSnapshot {
+            in_game_name: "NamPE15".into(),
+            champion: "Garen".into(),
+            display_label: "Garen (NamPE15)".into(),
+            team: "ORDER".into(),
+            is_ally: true,
+            is_me: true,
+            position: "TOP".into(),
+            level: 16,
+            kills: 8,
+            deaths: 2,
+            assists: 7,
+            cs: 210,
+            is_dead: false,
+            respawn_secs: 0,
+            items: vec![crate::models::ItemSnapshot {
+                id: 6631,
+                name: "Chùy Phản Kích".into(),
+            }],
+            ..Default::default()
+        };
+        let summary = MatchSummary {
+            champion: "Garen".into(),
+            in_game_name: "NamPE15".into(),
+            game_mode: "CLASSIC".into(),
+            kda: "8/2/7".into(),
+            cs: 210,
+            cs_per_min: 7.5,
+            final_gold: 1450,
+            kill_participation_pct: 60,
+            duration: "28:00".into(),
+            duration_secs: 1680,
+            my_items: me.items.clone(),
+            allies: vec![me],
+            enemies: vec![],
+            objectives: vec![crate::models::ObjectiveSummary {
+                event_id: 1,
+                event_name: "DragonKill".into(),
+                game_time: "18:20".into(),
+                detail: "Rồng Lửa".into(),
+            }],
+            events: vec![],
+            goals: vec![],
+            goals_completed: 3,
+            goals_failed: 1,
+            goals_pending: 0,
+            timeline: vec![],
+            insight_status: "idle".into(),
+            insight_model: "gemini-4-neon-xhigh".into(),
+            insight_latency_ms: None,
+            insight_error: None,
+            ai_insight: None,
+            markdown: String::new(),
+            generated_at: "05:00:00".into(),
+            match_result: Some("WIN".into()),
+            eog_enriched: true,
+        };
+
+        let vi_prompt = build_post_match_copy_prompt(&summary, "vi", "vi");
+        assert!(vi_prompt.contains("Garen (NamPE15)"));
+        assert!(vi_prompt.contains("KDA 8/2/7"));
+        assert!(vi_prompt.contains("210 CS (7.5/min)"));
+        assert!(vi_prompt.contains("Chùy Phản Kích"));
+        assert!(vi_prompt.contains("Rồng Lửa"));
+        assert!(vi_prompt.contains("Tiếng Việt"));
+
+        let en_prompt = build_post_match_copy_prompt(&summary, "en", "en");
+        assert!(en_prompt.contains("=== MATCH HEADER ==="));
+        assert!(en_prompt.contains("Markdown"));
     }
 }
