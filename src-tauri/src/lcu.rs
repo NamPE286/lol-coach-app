@@ -1,3 +1,4 @@
+use crate::lol_api::is_restricted_game_mode;
 use crate::models::{ChampSelectSlot, ChampSelectSnapshot, MatchSnapshot, PlayerSnapshot};
 use crate::window_tracker::extract_install_path_from_product_settings;
 use base64::Engine as _;
@@ -284,6 +285,10 @@ pub fn normalize_loading_session_json(
         })
         .unwrap_or("CLASSIC")
         .to_string();
+
+    if is_restricted_game_mode(&game_mode) {
+        return None;
+    }
 
     let team_one = gd
         .get("teamOne")

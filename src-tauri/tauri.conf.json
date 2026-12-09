@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LoL Coach",
+  "productName": "Macro Coach",
   "version": "0.1.0",
   "identifier": "com.nampe.lolcoach",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "LoL Coach — Antigravity Tactical Assistant",
+        "title": "Macro Coach — Tactical Assistant",
         "width": 1340,
         "height": 860,
         "minWidth": 960,
@@ -23,7 +23,7 @@
       {
         "label": "overlay",
         "url": "index.html?view=overlay",
-        "title": "LoL Coach Overlay",
+        "title": "Macro Coach Overlay",
         "width": 372,
         "height": 580,
         "x": 15,

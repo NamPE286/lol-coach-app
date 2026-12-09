@@ -1,17 +1,15 @@
 import React from "react";
 import { Radio } from "lucide-react";
-import type { TrackedEvent, VisionInsight } from "../types";
+import type { TrackedEvent } from "../types";
 import { getUiStrings } from "../i18n";
 
 interface EventTimelineProps {
   events: TrackedEvent[];
-  lastTab: VisionInsight | null;
   uiLanguage: string;
 }
 
 export const EventTimeline: React.FC<EventTimelineProps> = ({
   events,
-  lastTab,
   uiLanguage,
 }) => {
   const t = getUiStrings(uiLanguage);
@@ -39,25 +37,6 @@ export const EventTimeline: React.FC<EventTimelineProps> = ({
           {events.length} {t.eventsUnit}
         </span>
       </div>
-
-      {lastTab && (
-        <div className="mb-3 p-2.5 rounded-[2px] bg-[#071C28]/90 border border-[#0AC8B9]/50 text-[11px]">
-          <div className="flex items-center justify-between text-[#0AC8B9] font-bold uppercase tracking-wider mb-1">
-            <span>
-              {t.tabBoardLabel} ({lastTab.gameTime})
-            </span>
-            <span className="font-mono text-[10px] text-[#CDFAFA]">
-              {lastTab.latencyMs}ms
-            </span>
-          </div>
-          {lastTab.objectiveTimers && (
-            <p className="text-[#F0E6D2] font-medium">
-              Timers: {lastTab.objectiveTimers}
-            </p>
-          )}
-          <p className="text-[#A09B8C] mt-0.5 leading-snug">{lastTab.summary}</p>
-        </div>
-      )}
 
       <div className="space-y-1.5 overflow-y-auto pr-1 flex-1">
         {events.length === 0 ? (

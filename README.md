@@ -1,23 +1,27 @@
-# LoL Coach — Antigravity Live Tactical Assistant
+# Macro Coach — Antigravity Tactical Assistant
 
-Real-time League of Legends desktop coaching app built with **Tauri v2 (Rust)**, **React + TypeScript + Tailwind CSS**, native **Windows SAPI TTS**, native **Win32 GDI screen capture**, and **Antigravity CLI (`agy`)** in headless mode.
+League of Legends desktop macro coaching app built with **Tauri v2 (Rust)**, **React + TypeScript + Tailwind CSS**, **Windows SAPI / Edge TTS**, and **Antigravity CLI (`agy`)**.
 
-## Features
-- **Live Client API Poller (1s tick):** Connects directly to `https://127.0.0.1:2999/liveclientdata/allgamedata`, tracking `Champ (InGameName)` (default player `NamPE15`), HP, gold, KDA, CS, English item names, and objectives.
-- **Persistent 1-Conversation-Per-Match Strategy LLM:** Uses `agy --input-format stream-json --output-format stream-json` with `gemini-4-hydrogen-low` (`--effort low`) to keep full match context in one warmed-up headless conversation, firing on critical events or every **15 seconds** periodically.
-- **Stateless Fast Vision Extraction:**
-  - **Bottom-Right 1/4 Minimap Capture:** Captures only the bottom-right quarter of the primary screen via Win32 GDI (`BitBlt`) and extracts visible/missing enemies, wave state, and gank/dive opportunities via stateless `agy -p ... --output-format json`.
-  - **TAB Scoreboard Workflow:** Coach speaks `"TAB for me"`, monitors `VK_TAB` keystrokes asynchronously, captures the full scoreboard upon press, speaks `"OK"`, and extracts objective timers & bounties.
-- **Non-Blocking Dual-Channel TTS (No Beeps):** Dedicated Windows COM STA `ISpVoice` thread speaks short 2–6 word English action/opportunity callouts directly, or `"Check coach message"` for deeper macro/item plans shown on the 2nd monitor UI.
-- **Transparent Click-Through In-Game Overlay:** Dedicated always-on-top Tauri `overlay` window (`index.html?view=overlay`, click-through locked by default, unlockable to drag/reposition) displaying actionable strat callouts and `PRESS TAB FOR COACH` prompts without duplicating LoL's native kill/spawn/HUD announcements. Works best when LoL is set to **Borderless Windowed**.
-- **Shop Recommended Build Direction:** Coach callouts include `buildHint` pointing to the exact LoL Shop `RECOMMENDED` tab category/direction (e.g., `Recommended -> Anti-AP (Magic Resist): Force of Nature`), displayed in both the overlay and the main dashboard.
-- **Post-Match Summary:** Generates a structured post-game review inside the same match conversation when the game ends.
+## Features & Compliance Scope
+- **Official Data Sources Only:**
+  - Polls the local **Live Client Data API** (`https://127.0.0.1:2999/liveclientdata/allgamedata`) during active matches (`Champ (InGameName)`, HP, gold, KDA, CS, items, and official map objectives).
+  - Reads the **League Client (LCU) API** strictly read-only during **Ban / Pick** (keeping Champ Select players anonymous) and **Loading Screen** prep.
+  - Excludes Riot-restricted modes (`BRAWL`, `LEAGUECLASSIC`).
+- **No Screen Scraping, No Process Handle Inspection, No Skill-Key Tracking:**
+  - Zero screen/minimap/TAB capture or OCR.
+  - Zero `OpenProcess` calls on the game executable (`game.cfg` window mode is read safely from Riot Metadata / install config).
+  - Zero gameplay skill/summoner key polling (`Q/W/E/R/D/F/B/P`). Only `TAB` (for showing the overlay while holding TAB) and the user-configured Push-to-Talk voice hotkey are monitored.
+- **Calm Macro Hints & Strategic Options (Never Micro Shotcalling):**
+  - Persistent 1-conversation-per-match LLM (`agy --input-format stream-json --output-format stream-json`) running on major official map events or a calm **45-second** macro interval.
+  - Delivers high-level macro hints and decision options (wave/tempo, reset timing windows, side-lane pressure vs grouping, objective setup, situational itemization trade-offs) — **no** gank alerts, **no** enemy jungler/minimap tracking, **no** enemy ultimate/summoner cooldown timers, and **no** level/item power-spike alerts.
+- **Recommended Build Direction & Roadmap:** Includes `buildHint` and a 5–6 item situational roadmap (`buildPath`) displayed on the main dashboard and optional click-through TAB overlay.
+- **Push-to-Talk Voice Q&A & Post-Match Deep Insight:** Ask macro or itemization questions via PTT, and review a full post-match timeline and AI analysis when the game ends.
 
 ## Prerequisites
 - **Node.js** >= 20 & **npm**
-- **Rust** (`stable` >= 1.85, tested with `rustc 1.100.1`)
+- **Rust** (`stable` >= 1.85)
 - **Antigravity CLI (`agy`)** authenticated (`agy` in `PATH`)
-- **Windows 10/11** (uses native Win32 GDI, `GetAsyncKeyState`, and SAPI `ISpVoice`)
+- **Windows 10/11**
 
 ## Run & Build
 ```bash
@@ -31,3 +35,6 @@ npm run tauri build    # Build production Windows installer/binary
 npm run build
 cd src-tauri && cargo test
 ```
+
+## Legal Notice
+Macro Coach isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.

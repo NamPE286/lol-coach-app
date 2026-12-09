@@ -1,20 +1,17 @@
 use crate::models::{ItemSnapshot, LolWindowInfo};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tauri::{PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
-use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
-use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowLongPtrW, SetWindowPos,
-    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    FindWindowW, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic,
+    IsWindowVisible, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
 };
 
 fn to_wide_null(s: &str) -> Vec<u16> {
@@ -39,51 +36,16 @@ pub fn parse_game_cfg_window_mode(content: &str) -> Option<&'static str> {
     None
 }
 
-fn find_game_cfg_from_exe(exe_path: &Path) -> Option<PathBuf> {
-    // Typical path: ...\League of Legends\Game\League of Legends.exe -> ...\League of Legends\Config\game.cfg
-    let game_dir = exe_path.parent()?;
-    let root_dir = game_dir.parent().unwrap_or(game_dir);
-    let candidate = root_dir.join("Config").join("game.cfg");
-    if candidate.exists() {
-        return Some(candidate);
-    }
-    let alt = game_dir.join("Config").join("game.cfg");
-    if alt.exists() {
-        return Some(alt);
-    }
-    None
-}
-
 fn read_lol_window_mode(hwnd: HWND, client_w: u32, client_h: u32) -> String {
-    // 1. Try reading game.cfg from the running LoL process directory
-    let mut pid: u32 = 0;
-    unsafe {
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    }
-    if pid != 0 {
-        if let Ok(proc_handle) =
-            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
-        {
-            let mut buf = vec![0u16; 1024];
-            let mut size = buf.len() as u32;
-            let ok = unsafe {
-                QueryFullProcessImageNameW(
-                    proc_handle,
-                    PROCESS_NAME_FORMAT(0),
-                    PWSTR(buf.as_mut_ptr()),
-                    &mut size,
-                )
-                .is_ok()
-            };
-            let _ = unsafe { CloseHandle(proc_handle) };
-            if ok && size > 0 {
-                let path_str = String::from_utf16_lossy(&buf[..size as usize]);
-                if let Some(cfg_path) = find_game_cfg_from_exe(Path::new(&path_str)) {
-                    if let Ok(cfg_text) = fs::read_to_string(cfg_path) {
-                        if let Some(mode) = parse_game_cfg_window_mode(&cfg_text) {
-                            return mode.to_string();
-                        }
-                    }
+    // 1. Read game.cfg via Riot Games Metadata product_settings.yaml (no process handle inspection)
+    let product_settings_path =
+        r"C:\ProgramData\Riot Games\Metadata\league_of_legends.live\league_of_legends.live.product_settings.yaml";
+    if let Ok(ps_content) = fs::read_to_string(product_settings_path) {
+        if let Some(install_dir) = extract_install_path_from_product_settings(&ps_content) {
+            let cfg_path = install_dir.join("Config").join("game.cfg");
+            if let Ok(cfg_text) = fs::read_to_string(cfg_path) {
+                if let Some(mode) = parse_game_cfg_window_mode(&cfg_text) {
+                    return mode.to_string();
                 }
             }
         }
@@ -93,6 +55,7 @@ fn read_lol_window_mode(hwnd: HWND, client_w: u32, client_h: u32) -> String {
     for fallback in [
         r"C:\Riot Games\League of Legends\Config\game.cfg",
         r"D:\Riot Games\League of Legends\Config\game.cfg",
+        r"E:\Riot Games\League of Legends\Config\game.cfg",
     ] {
         if let Ok(cfg_text) = fs::read_to_string(fallback) {
             if let Some(mode) = parse_game_cfg_window_mode(&cfg_text) {

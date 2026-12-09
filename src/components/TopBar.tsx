@@ -1,12 +1,10 @@
 import React from "react";
 import {
   Activity,
-  Monitor,
   Play,
   Pause,
   Settings,
   Volume2,
-  Eye,
   Zap,
   Layers,
   Lock,
@@ -29,7 +27,6 @@ interface TopBarProps {
   voicePttKey: string;
   onStart: () => void;
   onStop: () => void;
-  onRequestTab: () => void;
   onTriggerStrat: () => void;
   onToggleOverlayVisible: () => void;
   onToggleOverlayLocked: () => void;
@@ -51,7 +48,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   voicePttKey,
   onStart,
   onStop,
-  onRequestTab,
   onTriggerStrat,
   onToggleOverlayVisible,
   onToggleOverlayLocked,
@@ -123,16 +119,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="relative w-9 h-9 flex items-center justify-center">
             <div className="w-7 h-7 rotate-45 rounded-[2px] bg-gradient-to-br from-[#C8AA6E] via-[#C89B3C] to-[#785A28] border border-[#F0E6D2]/80 shadow-[0_0_12px_rgba(200,155,60,0.35)] flex items-center justify-center">
               <span className="-rotate-45 font-lol-display font-extrabold text-xs text-[#010A13] tracking-tight">
-                LC
+                MC
               </span>
             </div>
           </div>
           <div>
             <h1 className="font-lol-display text-base font-bold tracking-[0.12em] text-[#F0E6D2] leading-none uppercase">
-              LoL Coach
+              Macro Coach
             </h1>
             <p className="text-[10px] text-[#C8AA6E] tracking-widest uppercase mt-0.5">
-              Hextech Live Tactician
+              League Macro Assistant
             </p>
           </div>
         </div>
@@ -167,17 +163,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="hidden md:flex items-center gap-2 text-[11px]">
           {status.agyBusy && (
             <span className="flex items-center gap-1 text-[#0AC8B9] animate-pulse font-medium">
-              <Activity className="w-3.5 h-3.5" /> Strat LLM
-            </span>
-          )}
-          {status.visionBusy && (
-            <span className="flex items-center gap-1 text-[#C8AA6E] animate-pulse font-medium">
-              <Eye className="w-3.5 h-3.5" /> Minimap
-            </span>
-          )}
-          {status.tabStatus === "waiting" && (
-            <span className="px-2 py-0.5 rounded-[2px] bg-[#C89B3C]/20 text-[#F0E6D2] border border-[#C89B3C] animate-pulse font-bold text-[10px] tracking-wide uppercase">
-              {t.tabWaiting}
+              <Activity className="w-3.5 h-3.5" /> Macro AI
             </span>
           )}
           {status.voiceStatus === "recording" ? (
@@ -216,14 +202,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Pause className="w-3 h-3" /> {t.autoOn}
           </button>
         )}
-
-        <button
-          onClick={onRequestTab}
-          disabled={!status.running}
-          className="hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
-        >
-          <Monitor className="w-3.5 h-3.5 text-[#C89B3C]" /> {t.askTab}
-        </button>
 
         <button
           onClick={onTriggerStrat}

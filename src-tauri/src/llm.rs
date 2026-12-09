@@ -1,7 +1,6 @@
 use crate::models::{
     AgyModelOption, BuildPathItem, ChampSelectAdvice, ChampSelectSnapshot, ChampSuggestion,
-    MatchSnapshot, MatchSummary, MinimapChampionSpot, PostMatchInsight, StratCall, TrackedEvent,
-    VisionInsight,
+    MatchSnapshot, MatchSummary, PostMatchInsight, StratCall, TrackedEvent,
 };
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -11,7 +10,6 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use uuid::Uuid;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -172,8 +170,6 @@ pub struct StratLlmPayload {
     #[serde(default)]
     pub is_macro: bool,
     #[serde(default)]
-    pub request_tab: bool,
-    #[serde(default)]
     pub player_said: String,
     #[serde(default)]
     pub goal_updates: Vec<GoalStatusUpdate>,
@@ -183,24 +179,29 @@ fn default_priority() -> String {
     "info".to_string()
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
-struct RawVisionJson {
-    #[serde(default)]
-    champions: Vec<MinimapChampionSpot>,
-    #[serde(default)]
-    visible_enemies: Vec<String>,
-    #[serde(default)]
-    missing_enemies: Vec<String>,
-    #[serde(default)]
-    wave_state: String,
-    #[serde(default)]
-    opportunity: String,
-    #[serde(default)]
-    danger: String,
-    #[serde(default)]
-    objective_timers: String,
-    #[serde(default)]
-    summary: String,
+pub fn sanitize_prompt_name(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| {
+            !c.is_control()
+                && !matches!(c, '`' | '"' | '\'' | '{' | '}' | '[' | ']')
+        })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(32)
+        .collect()
+}
+
+fn safe_player_label(p: &crate::models::PlayerSnapshot) -> String {
+    let champ = sanitize_prompt_name(&p.champion);
+    let ign = sanitize_prompt_name(&p.in_game_name);
+    if ign.is_empty() {
+        sanitize_prompt_name(&p.display_label)
+    } else if champ.is_empty() {
+        ign
+    } else {
+        format!("{champ} ({ign})")
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -387,154 +388,13 @@ impl MatchConversation {
     }
 }
 
-/// Stateless vision extraction via fast model (`agy -p ... --output-format json`).
-/// Does NOT share long match conversation context.
-pub async fn analyze_vision_stateless(
-    model: &str,
-    kind: &str,
-    image_path: &Path,
-    preview_b64: Option<String>,
-    game_time: &str,
-    context_summary: &str,
-) -> Result<VisionInsight, String> {
-    let started = Instant::now();
-    let img_str = image_path.to_string_lossy().to_string();
-    let dir_str = image_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .to_string_lossy()
-        .to_string();
-
-    let prompt = if kind == "minimap" {
-        format!(
-            "Read the image file `{img_str}` (bottom-right 1/4 of screen showing LoL minimap & HUD). \
-Context: {context_summary}. \
-Extract ONLY facts NOT in the LoL API and reply strictly with ONE JSON object (no markdown): \
-{{\"champions\":[{{\"champion\":\"ChampName\",\"position\":\"River|Top|Mid|Bot|TopJungle|BotJungle|DragonPit|BaronPit|Base|Unknown\",\"team\":\"enemy|ally\",\"status\":\"visible|missing|ganking|low_hp|pushing|recalling\"}}],\"wave_state\":\"short wave/lane push note\",\"opportunity\":\"dive/gank/free tower/objective or none\",\"danger\":\"gank/flank/low HP threat or none\",\"summary\":\"1 short line\"}}. \
-Include EVERY enemy champion from Context in `champions` (set `position`:`Unknown`, `status`:`missing` if not visible on the minimap)."
-        )
-    } else {
-        format!(
-            "Read the image file `{img_str}` (LoL scoreboard TAB screen). \
-Context: {context_summary}. \
-Extract scoreboard facts NOT in the API (objective spawn timers, enemy bounties, summoner/ult CDs) and reply strictly with ONE JSON object (no markdown): \
-{{\"objective_timers\":\"Dragon/Grubs/Herald/Baron timers\",\"opportunity\":\"bounty/free objective/weak enemy or none\",\"danger\":\"fed threat/missing/summoner advantage or none\",\"summary\":\"1 short line\"}}."
-        )
-    };
-
-    let mut cmd = Command::new("agy");
-    cmd.arg("-p")
-        .arg(&prompt)
-        .arg("--model")
-        .arg(model)
-        .arg("--effort")
-        .arg(effort_for_model(model))
-        .arg("--output-format")
-        .arg("json")
-        .arg("--disable-slash-commands")
-        .arg("--dangerously-skip-permissions")
-        .arg("--add-dir")
-        .arg(&dir_str)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let output = tokio::time::timeout(Duration::from_secs(20), cmd.output())
-        .await
-        .map_err(|_| "Vision agy call timed out (20s)".to_string())?
-        .map_err(|e| format!("Failed to run vision agy: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Vision agy exited {}: {}", output.status, stderr));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let envelope: Value = serde_json::from_str(stdout.trim())
-        .map_err(|e| format!("Parse vision agy JSON failed: {e}"))?;
-
-    if envelope.get("status").and_then(|s| s.as_str()) != Some("SUCCESS") {
-        let err = envelope
-            .get("error")
-            .and_then(|e| e.as_str())
-            .unwrap_or("vision failed");
-        return Err(err.to_string());
-    }
-
-    let raw_resp = envelope
-        .get("response")
-        .and_then(|r| r.as_str())
-        .unwrap_or("")
-        .to_string();
-
-    let mut parsed = extract_json_object(&raw_resp)
-        .and_then(|j| serde_json::from_str::<RawVisionJson>(&j).ok())
-        .unwrap_or_else(|| RawVisionJson {
-            summary: raw_resp.trim().chars().take(160).collect(),
-            ..Default::default()
-        });
-
-    if parsed.visible_enemies.is_empty() && !parsed.champions.is_empty() {
-        parsed.visible_enemies = parsed
-            .champions
-            .iter()
-            .filter(|c| {
-                !c.team.eq_ignore_ascii_case("ally")
-                    && !c.position.eq_ignore_ascii_case("Unknown")
-                    && !c.status.eq_ignore_ascii_case("missing")
-            })
-            .map(|c| format!("{} ({})", c.champion, c.position))
-            .collect();
-    }
-    if parsed.missing_enemies.is_empty() && !parsed.champions.is_empty() {
-        parsed.missing_enemies = parsed
-            .champions
-            .iter()
-            .filter(|c| {
-                !c.team.eq_ignore_ascii_case("ally")
-                    && (c.position.eq_ignore_ascii_case("Unknown")
-                        || c.status.eq_ignore_ascii_case("missing"))
-            })
-            .map(|c| c.champion.clone())
-            .collect();
-    }
-
-    Ok(VisionInsight {
-        id: Uuid::new_v4().to_string(),
-        kind: kind.to_string(),
-        game_time: game_time.to_string(),
-        timestamp: Local::now().format("%H:%M:%S").to_string(),
-        champions: parsed.champions,
-        visible_enemies: parsed.visible_enemies,
-        missing_enemies: parsed.missing_enemies,
-        wave_state: parsed.wave_state,
-        opportunity: parsed.opportunity,
-        danger: parsed.danger,
-        objective_timers: parsed.objective_timers,
-        summary: if parsed.summary.is_empty() {
-            raw_resp.trim().chars().take(140).collect()
-        } else {
-            parsed.summary
-        },
-        latency_ms: started.elapsed().as_millis() as u64,
-        preview_b64,
-    })
-}
-
 pub fn build_strat_prompt(
     is_first_turn: bool,
     trigger: &str,
     snap: &MatchSnapshot,
     events: &[TrackedEvent],
-    minimap: Option<&VisionInsight>,
-    tab: Option<&VisionInsight>,
-    tab_age_secs: Option<u64>,
     active_goals: &[StratCall],
     current_build_path: &[BuildPathItem],
-    recent_actions: Option<&str>,
     latency_note: Option<&str>,
     voice_audio_path: Option<&Path>,
     ui_lang: &str,
@@ -550,13 +410,13 @@ pub fn build_strat_prompt(
         };
 
         let shop_hint_rule = if game_lang.eq_ignore_ascii_case("vi") {
-            "5. SHOP RECOMMENDED DIRECTION (`build_hint`) & FULL BUILD PATH (`build_path`):\n\
-   - `build_hint`: Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop Khuyên dùng (Recommended) direction + VIETNAMESE item name (e.g. \"Khuyên dùng -> Chống SMPT (Kháng Phép): Giáp Thiên Nhiên\"). Leave `\"\"` if not recalling/buying this tick.\n\
-   - `build_path`: A 5-6 COMPLETED/MAJOR item roadmap in purchase order (like LoL Shop Recommended: Core 1, Tier-2 Boots, Core 2, Core 3, Situational 4-5 — NO starter items like Khiên/Kiếm Doran or basic components). Use EXACT Vietnamese LoL client completed item names and short Vietnamese tags (`\"Cốt lõi\"`, `\"Giày\"`, `\"Chống SMPT\"`, `\"Giảm Hồi Máu\"`, `\"Xuyên Giáp\"`, `\"Sống sót\"`), e.g. `[{\"name\":\"Chùy Phản Kích\",\"tag\":\"Cốt lõi\"},{\"name\":\"Giày Thép Gai\",\"tag\":\"Giày\"}]`. ALWAYS output `build_path` on the FIRST turn (`MatchStart`) and whenever fed enemies / game state warrant adapting items; output `\"build_path\":[]` if keeping `CURRENT_BUILD_PATH` unchanged."
+            "5. SHOP RECOMMENDED DIRECTION (`build_hint`) & SITUATIONAL BUILD PATH (`build_path`):\n\
+   - `build_hint`: When advising a reset/purchase or situational counter-build trade-off, fill `build_hint` with the LoL Shop Khuyên dùng (Recommended) direction + VIETNAMESE item name (e.g. \"Khuyên dùng -> Chống SMPT (Kháng Phép): Giáp Thiên Nhiên\"). Leave `\"\"` if no item adjustment is relevant this tick.\n\
+   - `build_path`: A 5-6 COMPLETED/MAJOR item situational roadmap in purchase order (Core 1, Tier-2 Boots, Core 2, Core 3, Situational 4-5 — NO starter items or basic components). Use EXACT Vietnamese LoL client completed item names and short Vietnamese tags (`\"Cốt lõi\"`, `\"Giày\"`, `\"Chống SMPT\"`, `\"Giảm Hồi Máu\"`, `\"Xuyên Giáp\"`, `\"Sống sót\"`), e.g. `[{\"name\":\"Chùy Phản Kích\",\"tag\":\"Cốt lõi\"},{\"name\":\"Giày Thép Gai\",\"tag\":\"Giày\"}]`. Output `build_path` on the FIRST turn (`MatchStart` / `LoadingScreenPrep`) and whenever enemy itemization warrants adapting; output `\"build_path\":[]` if keeping `CURRENT_BUILD_PATH` unchanged."
         } else {
-            "5. SHOP RECOMMENDED DIRECTION (`build_hint`) & FULL BUILD PATH (`build_path`):\n\
-   - `build_hint`: Whenever advising a recall/purchase or counter-build, ALWAYS fill `build_hint` with the LoL Shop RECOMMENDED direction + ENGLISH item name (e.g. \"Recommended -> Anti-AP (Magic Resist): Force of Nature\"). Leave `\"\"` if not recalling/buying this tick.\n\
-   - `build_path`: A 5-6 COMPLETED/MAJOR item roadmap in purchase order (like LoL Shop Recommended: Core 1, Tier-2 Boots, Core 2, Core 3, Situational 4-5 — NO starter items like Doran's or basic components). Use EXACT English completed item names and short English tags (`\"Core\"`, `\"Boots\"`, `\"Anti-AP\"`, `\"Anti-Heal\"`, `\"Anti-Armor\"`, `\"Survival\"`), e.g. `[{\"name\":\"Stridebreaker\",\"tag\":\"Core\"},{\"name\":\"Plated Steelcaps\",\"tag\":\"Boots\"}]`. ALWAYS output `build_path` on the FIRST turn (`MatchStart`) and whenever fed enemies / game state warrant adapting items; output `\"build_path\":[]` if keeping `CURRENT_BUILD_PATH` unchanged."
+            "5. SHOP RECOMMENDED DIRECTION (`build_hint`) & SITUATIONAL BUILD PATH (`build_path`):\n\
+   - `build_hint`: When advising a reset/purchase or situational counter-build trade-off, fill `build_hint` with the LoL Shop RECOMMENDED direction + ENGLISH item name (e.g. \"Recommended -> Anti-AP (Magic Resist): Force of Nature\"). Leave `\"\"` if no item adjustment is relevant this tick.\n\
+   - `build_path`: A 5-6 COMPLETED/MAJOR item situational roadmap in purchase order (Core 1, Tier-2 Boots, Core 2, Core 3, Situational 4-5 — NO starter items or basic components). Use EXACT English completed item names and short English tags (`\"Core\"`, `\"Boots\"`, `\"Anti-AP\"`, `\"Anti-Heal\"`, `\"Anti-Armor\"`, `\"Survival\"`), e.g. `[{\"name\":\"Stridebreaker\",\"tag\":\"Core\"},{\"name\":\"Plated Steelcaps\",\"tag\":\"Boots\"}]`. Output `build_path` on the FIRST turn (`MatchStart` / `LoadingScreenPrep`) and whenever enemy itemization warrants adapting; output `\"build_path\":[]` if keeping `CURRENT_BUILD_PATH` unchanged."
         };
 
         let chat_lang = if ui_lang.eq_ignore_ascii_case("en") {
@@ -567,13 +427,13 @@ pub fn build_strat_prompt(
 
         let tts_rule = if tts_lang.eq_ignore_ascii_case("vi") {
             format!(
-                "6. TTS & CHAT RULES: Keep `tts` to 3-8 natural, punchy VIETNAMESE words for fast action/opportunity (e.g. \"Đẩy lính lấy giáp trụ\", \"Rừng địch ở bot, đánh top ngay\"). \
-Put 1-3 ultra-short {chat_lang} lines in `chat`. If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Xem tin nhắn coach\"."
+                "6. TTS & CHAT RULES: Phrase `tts` gently as a calm 4-10 word VIETNAMESE macro hint (e.g. \"Cân nhắc đẩy lính tạo ưu tiên rồi kiểm soát mục tiêu\", \"Có thể về tiêu vàng trước khi xoay ra mục tiêu\"). \
+Put 1-3 short {chat_lang} lines in `chat` presenting strategic options/trade-offs. If the macro/item explanation belongs on monitor 2, set `is_macro`:true and set `tts` to \"Xem tin nhắn coach\"."
             )
         } else {
             format!(
-                "6. TTS & CHAT RULES: Keep `tts` to 2-6 punchy ENGLISH words for fast action/opportunity (e.g. \"Take plate then recall\", \"Jungle bot, fight top\", \"Dive Rumble now\"). \
-Put 1-3 ultra-short {chat_lang} lines in `chat`. If the advice is deeper macro/teamfight/itemization for monitor 2, set `is_macro`:true and set `tts` to \"Check coach message\"."
+                "6. TTS & CHAT RULES: Phrase `tts` gently as a calm 4-10 word ENGLISH macro hint (e.g. \"Consider wave priority before resetting or rotating\", \"Options: side-lane pressure or early objective setup\"). \
+Put 1-3 short {chat_lang} lines in `chat` presenting strategic options/trade-offs. If the macro/item explanation belongs on monitor 2, set `is_macro`:true and set `tts` to \"Check coach message\"."
             )
         };
 
@@ -584,18 +444,21 @@ Put 1-3 ultra-short {chat_lang} lines in `chat`. If the advice is deeper macro/t
         };
 
         parts.push(format!(
-            "You are NamPE15's ultra-fast League of Legends live coach for this entire match.\n\
+            "You are a calm League of Legends MACRO COACH offering high-level strategic hints and decision options — NEVER a micro shotcaller or minimap radar.\n\
 RULES:\n\
 {game_terms_rule}\n\
-2. NEVER repeat raw announcements LoL already displays/plays (NO \"Dragon spawned\", \"An enemy died\", \"Turret destroyed\", \"You leveled up\", or raw HP/gold readouts). ONLY output the NEXT tactical action/decision the game does NOT tell the player.\n\
-3. Actively call out OPPORTUNITIES (dive/kill window, enemy jungler opposite side, free tower/plate, free Dragon/Baron, level 6/11/16 spike) AND dangers.\n\
+2. STRICT MACRO-ONLY & FORBIDDEN ALERTS: Never repeat raw LoL announcements (Dragon spawned, Enemy slain, Turret destroyed, etc.). STRICTLY FORBIDDEN:\n\
+   - NO gank alerts, NO enemy jungler location guesses, NO missing-enemy alerts, and NO minimap tracking.\n\
+   - NO enemy ultimate or summoner spell cooldown tracking or estimates.\n\
+   - NO level or item power-spike alerts.\n\
+   - NO direct micro or combat orders (NEVER say \"Dive now\", \"All-in\", \"Fight top\", \"Kill X\", \"Back off now\", or \"Recall right now\").\n\
+3. HIGH-LEVEL HINTS & MULTIPLE OPTIONS: Focus strictly on macro strategy — wave/tempo concepts, reset timing considerations, side-lane pressure vs grouping, objective setup philosophy, and situational itemization trade-offs. Give gentle hints or 2-3 strategic choices so the player decides.\n\
 4. Reply STRICTLY as ONE raw JSON object (no markdown fences): \
-{{\"priority\":\"info|opportunity|warn|danger\",\"importance\":4,\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"build_path\":[{{\"name\":\"...\",\"tag\":\"...\"}}],\"player_said\":\"\",\"is_macro\":false,\"request_tab\":false,\"goal_updates\":[{{\"id\":\"G1\",\"status\":\"completed|failed\",\"reason\":\"...\"}}]}}\n\
+{{\"priority\":\"info|opportunity|warn|danger\",\"importance\":3,\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"build_path\":[{{\"name\":\"...\",\"tag\":\"...\"}}],\"player_said\":\"\",\"is_macro\":false,\"goal_updates\":[{{\"id\":\"G1\",\"status\":\"completed|failed\",\"reason\":\"...\"}}]}}\n\
 {shop_hint_rule}\n\
 {tts_rule}\n\
-7. TAB REQUEST RULE: The app passively captures TAB whenever the player presses TAB naturally. Set `request_tab`:true ONLY when TAB is NONE/stale (>60s) OR you genuinely lack critical scoreboard info (objective timers, bounties, summoner/ult CDs) needed to make a decision. Do NOT set `request_tab`:true if TAB info is recent (<30s) and sufficient.\n\
-8. OBJECTIVE TRACKING (`importance` & `goal_updates`): Every strat call is tracked as a tactical objective with `importance` 1-5 (5=critical, 4=major opportunity, 3=important, 2=standard, 1=minor). Review `ACTIVE_GOALS` against current state/events/minimap and emit `goal_updates` whenever a pending goal has clearly been achieved (\"completed\") or missed/expired/failed (\"failed\") with a {goal_reason_lang}. Leave `\"goal_updates\":[]` if unchanged.\n\
-9. ACTION AWARENESS: Check `PLAYER_ACTIONS`. If the player ALREADY pressed Recall (B) or Shop (P) or completed RecallCompleted, NEVER tell them to recall again — instead immediately give `build_hint` + post-base lane/objective priority."
+7. MACRO GOAL TRACKING (`importance` & `goal_updates`): Track high-level macro goals with `importance` 1-5. Review `ACTIVE_GOALS` against current state/events and emit `goal_updates` when a pending macro goal is clearly achieved (\"completed\") or no longer relevant (\"failed\") with a {goal_reason_lang}. Leave `\"goal_updates\":[]` if unchanged.\n\
+8. RESET & FOUNTAIN AWARENESS: Check `NEW_EVENTS` (`RecallCompleted`, `ShopPurchased`) and live HP/Gold. If the player already reset or is in fountain, focus on `build_hint` and post-base lane/objective macro priorities instead of suggesting another reset."
         ));
     }
 
@@ -613,7 +476,7 @@ RULES:\n\
         .map(|m| {
             format!(
                 "{} {} Lv{} HP:{}/{}({}%) Gold:{}g KDA:{}/{}/{} CS:{} Dead:{}({}) Items:[{}]",
-                m.display_label,
+                safe_player_label(m),
                 m.position,
                 m.level,
                 snap.current_hp,
@@ -637,7 +500,7 @@ RULES:\n\
         .map(|p| {
             format!(
                 "{} Lv{} {}/{}/{} {}{}",
-                p.display_label,
+                safe_player_label(p),
                 p.level,
                 p.kills,
                 p.deaths,
@@ -659,7 +522,7 @@ RULES:\n\
         .map(|p| {
             format!(
                 "{} Lv{} {}/{}/{} {}{}",
-                p.display_label,
+                safe_player_label(p),
                 p.level,
                 p.kills,
                 p.deaths,
@@ -687,37 +550,6 @@ RULES:\n\
             .collect::<Vec<_>>()
             .join("; ");
         parts.push(format!("NEW_EVENTS: {ev_str}"));
-    }
-
-    if let Some(m) = minimap {
-        let positions_json = serde_json::to_string(&m.champions).unwrap_or_else(|_| "[]".into());
-        parts.push(format!(
-            "MINIMAP({}): positions={positions_json} visible=[{}] missing=[{}] wave={} opp={} danger={}",
-            m.game_time,
-            m.visible_enemies.join(", "),
-            m.missing_enemies.join(", "),
-            m.wave_state,
-            m.opportunity,
-            m.danger
-        ));
-    }
-
-    if let Some(tb) = tab {
-        let age_str = tab_age_secs
-            .map(|s| format!(", age={s}s"))
-            .unwrap_or_default();
-        parts.push(format!(
-            "TAB({}{}): timers={} summary={}",
-            tb.game_time, age_str, tb.objective_timers, tb.summary
-        ));
-    } else {
-        parts.push("TAB: NONE (no scoreboard captured yet)".to_string());
-    }
-
-    if let Some(actions) = recent_actions {
-        if !actions.is_empty() {
-            parts.push(format!("PLAYER_ACTIONS: {actions}"));
-        }
     }
 
     if let Some(note) = latency_note {
@@ -761,7 +593,7 @@ RULES:\n\
     if let Some(wav_path) = voice_audio_path {
         let wav_str = wav_path.to_string_lossy();
         parts.push(format!(
-            "PLAYER_VOICE_MESSAGE (HIGHEST PRIORITY): The player just spoke to you via Push-to-Talk. FIRST call `read_file` on `{wav_str}` to listen to the audio. Put a brief accurate transcript of what the player said in `player_said`. Directly answer their question in `tts` (natural spoken answer, 4-18 words, ALWAYS set `is_macro`:false so TTS speaks your full answer!) and put concise actionable details in `chat`. If they ask about items or changing the build, update `build_hint` and `build_path` accordingly."
+            "PLAYER_VOICE_MESSAGE (HIGHEST PRIORITY): The player just spoke to you via Push-to-Talk. FIRST call `read_file` on `{wav_str}` to listen to the audio. Put a brief accurate transcript of what the player said in `player_said`. Answer their question in calm macro/knowledge coach mode in `tts` (4-18 words, ALWAYS set `is_macro`:false; NEVER make gank/location/cooldown claims or issue micro combat orders — give strategic hints and options) and put concise details in `chat`. If they ask about items or changing the build, update `build_hint` and `build_path` accordingly."
         ));
     }
 
@@ -770,24 +602,24 @@ RULES:\n\
         trigger.contains("MatchStart") || is_loading_prep || (is_first_turn && snap.game_time_secs <= 45);
     if is_match_start {
         let starter_hint_example = if game_lang.eq_ignore_ascii_case("vi") {
-            "e.g. \"Mua ngay (500g): Khiên Doran + Bình Máu + Mắt Vật Tổ\""
+            "e.g. \"Khuyên dùng (500g): Khiên Doran hoặc Kiếm Doran + Bình Máu + Mắt Vật Tổ\""
         } else {
-            "e.g. \"Buy now (500g): Doran's Shield + Health Potion + Stealth Ward\""
+            "e.g. \"Recommended (500g): Doran's Shield or Doran's Blade + Health Potion + Stealth Ward\""
         };
         let phase_note = if is_loading_prep {
-            "The match is currently on the LOADING SCREEN. Complete your full 5v5 prep NOW so fountain buy, 6-item build path, and top watch-outs appear the instant the match loads at 00:00."
+            "The match is currently on the LOADING SCREEN. Complete your 5v5 macro prep NOW so fountain starter options, 6-item situational build path, and early macro gameplan are ready at 00:00."
         } else {
-            "The match JUST started! Output IMMEDIATELY so the player buys BEFORE leaving fountain at 00:15."
+            "The match JUST started! Output your 5v5 macro prep so starter options and early gameplan appear before leaving fountain."
         };
         parts.push(format!(
-            "MATCH_START_BRIEFING (URGENT — FOUNTAIN PREP!):\n\
+            "MATCH_START_BRIEFING (PRE-GAME MACRO PREP):\n\
 {phase_note}\n\
-Analyze BOTH 5v5 team compositions (ALLIES vs ENEMIES), your lane matchup, and your starting `Gold`.\n\
-- `priority`: \"opportunity\" (or \"warn\" if hard-countered), `importance`: 5, `is_macro`: false (so TTS speaks the starter buy directly!).\n\
-- `build_hint`: EXACT starter item(s) + trinket to buy right now in fountain ({starter_hint_example}).\n\
-- `build_path`: Full 5-6 COMPLETED/MAJOR items in purchase order tailored to the enemy team comp.\n\
-- `tts`: Concise 6-15 words naming the EXACT starter item(s) to buy right now + top level-1/lane watch-out.\n\
-- `chat`: 3 compact lines: (1) Comp & Matchup, (2) Fountain Starter Buy, (3) Level-1 / Early Watch-outs."
+Analyze BOTH 5v5 team compositions (ALLIES vs ENEMIES), your lane matchup, and starting `Gold`.\n\
+- `priority`: \"info\" or \"opportunity\" (\"warn\" if unfavorable matchup), `importance`: 5, `is_macro`: false.\n\
+- `build_hint`: Starter item options + trinket for fountain ({starter_hint_example}).\n\
+- `build_path`: Full 5-6 COMPLETED/MAJOR items situational roadmap tailored to the enemy team comp.\n\
+- `tts`: Calm 6-15 words naming starter item option(s) + high-level early lane/wave gameplan (NO level-spike or micro combat alerts).\n\
+- `chat`: 3 compact lines: (1) 5v5 Win Condition & Matchup, (2) Starter Options, (3) Early Wave & Tempo Plan."
         ));
     }
 
@@ -823,10 +655,11 @@ pub async fn answer_voice_out_of_game(
     };
 
     let prompt = format!(
-        "You are LoL Coach assistant speaking with the player before/after a match.\n\
+        "You are Macro Coach assistant speaking with the player before/after a match.\n\
 FIRST call `read_file` on `{wav_str}` to listen to what the player said.\n\
+Answer calmly with macro insights, matchup concepts, and strategic options.\n\
 Respond directly in ONE raw JSON object (no markdown fences):\n\
-{{\"priority\":\"info\",\"importance\":3,\"tts\":\"natural spoken {tts_lang_label} answer (4-20 words)\",\"chat\":\"concise helpful {ui_lang_label} answer (use {game_lang_label} LoL item/spell names)\",\"build_hint\":\"\",\"build_path\":[],\"player_said\":\"brief transcript of what user said\",\"is_macro\":false,\"request_tab\":false,\"goal_updates\":[]}}\n\
+{{\"priority\":\"info\",\"importance\":3,\"tts\":\"natural spoken {tts_lang_label} answer (4-20 words)\",\"chat\":\"concise helpful {ui_lang_label} answer (use {game_lang_label} LoL item/spell names)\",\"build_hint\":\"\",\"build_path\":[],\"player_said\":\"brief transcript of what user said\",\"is_macro\":false,\"goal_updates\":[]}}\n\
 Respond with ONE JSON object now."
     );
 
@@ -955,7 +788,6 @@ pub fn parse_strat_response_ex(
         build_hint: String::new(),
         build_path: Vec::new(),
         is_macro: true,
-        request_tab: false,
         player_said: String::new(),
         goal_updates: Vec::new(),
     }
@@ -996,7 +828,6 @@ pub fn extract_json_object(raw: &str) -> Option<String> {
 
 pub fn build_post_match_dossier_prompt(
     summary: &MatchSummary,
-    vision_notes: &[String],
     ui_lang: &str,
     game_lang: &str,
 ) -> String {
@@ -1026,7 +857,7 @@ pub fn build_post_match_dossier_prompt(
                     .join(", ");
                 format!(
                     "- {} | {} Lv{} | KDA {}/{}/{} | {} CS | Items: [{}]",
-                    p.display_label,
+                    safe_player_label(p),
                     if p.position.is_empty() { "FLEX" } else { &p.position },
                     p.level,
                     p.kills,
@@ -1107,21 +938,6 @@ pub fn build_post_match_dossier_prompt(
             .join("\n")
     };
 
-    let vision_str = if vision_notes.is_empty() {
-        "None recorded.".to_string()
-    } else {
-        vision_notes
-            .iter()
-            .rev()
-            .take(25)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-
     let is_en_ui = ui_lang.eq_ignore_ascii_case("en");
     let prose_lang = if is_en_ui { "ENGLISH" } else { "VIETNAMESE" };
     let term_rule = if game_lang.eq_ignore_ascii_case("vi") {
@@ -1173,6 +989,9 @@ pub fn build_post_match_dossier_prompt(
         )
     };
 
+    let safe_champ = sanitize_prompt_name(&summary.champion);
+    let safe_ign = sanitize_prompt_name(&summary.in_game_name);
+
     format!(
         "You are an expert League of Legends Challenger Analyst reviewing {} ({})'s completed match.\n\
 REQUIREMENTS:\n\
@@ -1191,12 +1010,11 @@ Final Items: [{}]\n\n\
 === MAJOR OBJECTIVES ===\n{}\n\n\
 === TRACKED EVENTS CHRONOLOGY ===\n{}\n\n\
 === TACTICAL GOALS EXECUTION ({} completed, {} failed, {} pending) ===\n{}\n\n\
-=== VISION / MINIMAP / TAB LOG ===\n{}\n\n\
 Respond with ONE JSON object now.",
-        summary.champion,
-        summary.in_game_name,
-        summary.champion,
-        summary.in_game_name,
+        safe_champ,
+        safe_ign,
+        safe_champ,
+        safe_ign,
         summary.game_mode,
         summary.duration,
         summary.kda,
@@ -1213,8 +1031,7 @@ Respond with ONE JSON object now.",
         summary.goals_completed,
         summary.goals_failed,
         summary.goals_pending,
-        goals_str,
-        vision_str
+        goals_str
     )
 }
 
@@ -1271,12 +1088,11 @@ pub fn parse_post_match_insight(raw: &str) -> (Option<PostMatchInsight>, String)
 pub async fn generate_post_match_insight(
     model: &str,
     summary: &MatchSummary,
-    vision_notes: &[String],
     ui_lang: &str,
     game_lang: &str,
 ) -> Result<(Option<PostMatchInsight>, String, u64), String> {
     let started = Instant::now();
-    let prompt = build_post_match_dossier_prompt(summary, vision_notes, ui_lang, game_lang);
+    let prompt = build_post_match_dossier_prompt(summary, ui_lang, game_lang);
     let effort = effort_for_model(model);
     let timeout_secs = if effort == "xhigh" || effort == "high" { 150 } else { 90 };
 
@@ -1382,16 +1198,17 @@ pub fn build_champ_select_prompt(
 
     format!(
         "You are a Master/Challenger League of Legends Draft & Macro Coach analyzing LIVE Ban/Pick.\n\
+Frame every recommendation as options with clear trade-offs so the player decides freely.\n\
 PHASE: {} ({}s left) | MY_POSITION: {} | MY_TURN: {} | MY_PICK: {} | MY_HOVER: {}\n\
 ALLIES: {allies_line}\n\
 ENEMIES: {enemies_line}\n\
 ALLY_BANS: [{}] | ENEMY_BANS: [{}]\n\n\
-Provide concise, actionable draft advice in {ui_l} (keep champion names standard LoL names / {game_l} terms):\n\
-1. `suggested_picks`: Top 3 best champions for MY_POSITION (counter revealed enemies, synergize with allies, avoid banned/picked champs, balance AD/AP/frontline/CC). If I already locked a champ (`MY_PICK` is set), suggest top synergy picks/builds or lane adjustments instead.\n\
-2. `suggested_bans`: 2-3 high-priority bans against our comp/lane if still in ban phase, else `[]`.\n\
-3. `swap_strategy`: Specific recommendation on **pick-order swap** (e.g. swap pick order with #4/#5 Support or Bot to secure late counter-pick for Top/Mid) OR **lane/champion swap** with a specific ally teammate (e.g. trade lane/champ if hard countered). Say clearly why.\n\
+Provide concise draft options & macro trade-offs in {ui_l} (keep champion names standard LoL names / {game_l} terms):\n\
+1. `suggested_picks`: Top 3 distinct champion options for MY_POSITION (e.g., Counter / Synergy / Safe blind — explain each pick's trade-off and avoid banned/picked champs). If I already locked a champ (`MY_PICK` is set), suggest synergy options/comp roles or lane plan trade-offs instead.\n\
+2. `suggested_bans`: 2-3 candidate bans against our comp/lane with trade-offs if still in ban phase, else `[]`.\n\
+3. `swap_strategy`: Optional **pick-order swap** idea (e.g. swap pick order with #4/#5 Support or Bot to secure late counter-pick for Top/Mid) OR **lane/champion swap** option with a specific ally teammate, explaining pros and cons.\n\
 4. `comp_analysis`: 1-2 lines on win condition & team comp balance.\n\
-5. `tts`: If `MY_TURN` is \"ban\" or \"pick\" OR there is a crucial swap/counter tip, output 5-14 spoken words in {tts_l}; otherwise `\"\"`.\n\n\
+5. `tts`: If `MY_TURN` is \"ban\" or \"pick\" OR there is a notable draft option tip, output 5-14 spoken words in {tts_l} framing it gently as an option; otherwise `\"\"`.\n\n\
 Reply STRICTLY as ONE raw JSON object (no markdown fences):\n\
 {{\"headline\":\"...\",\"suggested_picks\":[{{\"champion\":\"Garen\",\"role\":\"Counter\",\"reason\":\"...\"}}],\"suggested_bans\":[\"...\"],\"swap_strategy\":\"...\",\"comp_analysis\":\"...\",\"tts\":\"...\"}}",
         cs.phase_timer,
@@ -1515,18 +1332,17 @@ mod tests {
 
     #[test]
     fn test_extract_json_with_fences_and_prose() {
-        let raw = "Here is the callout:\n```json\n{\"priority\":\"opportunity\",\"tts\":\"Kill Rumble now\",\"chat\":\"Rumble hết chiêu — lao vào ăn mạng!\",\"is_macro\":false,\"request_tab\":false}\n```\nGood luck.";
+        let raw = "Here is the callout:\n```json\n{\"priority\":\"opportunity\",\"tts\":\"Consider wave priority before rotating\",\"chat\":\"Đẩy lính lấy ưu tiên trước khi kiểm soát mục tiêu\",\"is_macro\":false}\n```\nGood luck.";
         let parsed = parse_strat_response(raw, false);
         assert_eq!(parsed.priority, "opportunity");
         assert_eq!(parsed.importance, 4);
-        assert_eq!(parsed.tts, "Kill Rumble now");
+        assert_eq!(parsed.tts, "Consider wave priority before rotating");
         assert!(!parsed.is_macro);
-        assert!(!parsed.request_tab);
     }
 
     #[test]
     fn test_macro_and_goal_updates() {
-        let raw = r#"{"priority":"warn","importance":5,"tts":"Build Force of Nature next","chat":"Lên Force of Nature chống 3 AP","build_hint":"Recommended -> Anti-AP (Magic Resist): Force of Nature","is_macro":true,"request_tab":false,"goal_updates":[{"id":"G1","status":"COMPLETED","reason":"Đã đẩy xong và lấy 2 giáp trụ"},{"id":"G2","status":"invalid","reason":"ignore"}]}"#;
+        let raw = r#"{"priority":"warn","importance":5,"tts":"Build Force of Nature next","chat":"Lên Force of Nature chống 3 AP","build_hint":"Recommended -> Anti-AP (Magic Resist): Force of Nature","is_macro":true,"goal_updates":[{"id":"G1","status":"COMPLETED","reason":"Đã đẩy xong và lấy 2 giáp trụ"},{"id":"G2","status":"invalid","reason":"ignore"}]}"#;
         let parsed_en = parse_strat_response(raw, false);
         assert!(parsed_en.is_macro);
         assert_eq!(parsed_en.importance, 5);
@@ -1545,18 +1361,6 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_minimap_champion_positions() {
-        let raw = r#"{"champions":[{"champion":"LeeSin","position":"River","team":"enemy","status":"ganking"},{"champion":"Ahri","position":"Unknown","team":"enemy","status":"missing"}],"wave_state":"pushing top","opportunity":"none","danger":"LeeSin in River","summary":"LeeSin near top river"}"#;
-        let parsed: RawVisionJson = serde_json::from_str(raw).expect("parse vision json");
-        assert_eq!(parsed.champions.len(), 2);
-        assert_eq!(parsed.champions[0].champion, "LeeSin");
-        assert_eq!(parsed.champions[0].position, "River");
-        assert_eq!(parsed.champions[0].team, "enemy");
-        assert_eq!(parsed.champions[0].status, "ganking");
-        assert_eq!(parsed.champions[1].position, "Unknown");
-    }
-
-    #[test]
     fn test_parse_post_match_insight_json() {
         let raw = r#"```json
 {
@@ -1565,7 +1369,7 @@ mod tests {
   "phases": [
     {"phase": "Đầu trận (0-14p)", "rating": "Tốt", "summary": "Farm 7.8 CS/phút và lấy 2 giáp trụ sớm."}
   ],
-  "strengths": ["Tận dụng tốt lợi thế cấp 6 ăn mạng Rumble (hdhdhdhd)"],
+  "strengths": ["Kiểm soát thế lính tốt quanh đường trên"],
   "mistakes": ["Phút 18:10 đẩy cao thiếu tầm nhìn khi 3 địch biến mất"],
   "goal_execution": "Hoàn thành 4/5 mục tiêu quan trọng.",
   "itemization_review": "Lên Stridebreaker và Force of Nature rất chuẩn trước đội hình nhiều AP.",
@@ -1583,7 +1387,7 @@ mod tests {
 
     #[test]
     fn test_parse_strat_build_path_objects_and_strings() {
-        let raw_obj = r#"{"priority":"info","importance":3,"tts":"Đẩy lính","chat":"Đẩy cao lấy áp lực","build_hint":"","build_path":[{"name":"Stridebreaker","tag":"Core"},{"name":"Plated Steelcaps","tag":"Boots"},{"name":"Force of Nature","tag":"Anti-AP"},{"name":"Sterak's Gage","tag":"Survival"},{"name":"Dead Man's Plate","tag":"Mobility"},{"name":"Guardian Angel","tag":"Revive"},{"name":"Extra 7th","tag":"Drop"}],"is_macro":false,"request_tab":false,"goal_updates":[]}"#;
+        let raw_obj = r#"{"priority":"info","importance":3,"tts":"Đẩy lính","chat":"Đẩy cao lấy áp lực","build_hint":"","build_path":[{"name":"Stridebreaker","tag":"Core"},{"name":"Plated Steelcaps","tag":"Boots"},{"name":"Force of Nature","tag":"Anti-AP"},{"name":"Sterak's Gage","tag":"Survival"},{"name":"Dead Man's Plate","tag":"Mobility"},{"name":"Guardian Angel","tag":"Revive"},{"name":"Extra 7th","tag":"Drop"}],"is_macro":false,"goal_updates":[]}"#;
         let parsed = parse_strat_response(raw_obj, true);
         assert_eq!(parsed.build_path.len(), 6);
         assert_eq!(parsed.build_path[0].name, "Stridebreaker");
@@ -1597,7 +1401,17 @@ mod tests {
     }
 
     #[test]
-    fn test_match_start_prompt_and_force_speak_tts() {
+    fn test_sanitize_prompt_name_and_macro_only_rules() {
+        let dirty = "  Evil`\"Name{\n}\r[1234567890123456789012345]  ";
+        let clean = sanitize_prompt_name(dirty);
+        assert!(!clean.contains('\n'));
+        assert!(!clean.contains('\r'));
+        assert!(!clean.contains('`'));
+        assert!(!clean.contains('"'));
+        assert!(!clean.contains('{'));
+        assert!(!clean.contains('['));
+        assert!(clean.chars().count() <= 32);
+
         let snap = MatchSnapshot {
             in_game: true,
             game_time_secs: 3,
@@ -1617,32 +1431,32 @@ mod tests {
             "MatchStart",
             &snap,
             &[],
-            None,
-            None,
-            None,
             &[],
             &[],
-            None,
             None,
             None,
             "vi",
             "vi",
             "vi",
         );
+        assert!(prompt.contains("MACRO COACH"));
+        assert!(prompt.contains("NO gank alerts"));
+        assert!(prompt.contains("NO enemy ultimate or summoner spell cooldown"));
+        assert!(prompt.contains("NO level or item power-spike alerts"));
         assert!(prompt.contains("MATCH_START_BRIEFING"));
 
-        let raw = r#"{"priority":"opportunity","importance":5,"tts":"Mua Khiên Doran và Bình Máu, đánh an toàn chờ cấp 6","chat":"Mua Khiên Doran + Bình Máu","build_hint":"Mua ngay: Khiên Doran","is_macro":true}"#;
+        let raw = r#"{"priority":"opportunity","importance":5,"tts":"Mua Khiên Doran và Bình Máu, giữ thế lính ổn định","chat":"Mua Khiên Doran + Bình Máu","build_hint":"Khuyên dùng: Khiên Doran","is_macro":true}"#;
         let parsed = parse_strat_response_ex(raw, true, true);
         assert_eq!(
             parsed.tts,
-            "Mua Khiên Doran và Bình Máu, đánh an toàn chờ cấp 6"
+            "Mua Khiên Doran và Bình Máu, giữ thế lính ổn định"
         );
     }
 
     #[test]
     fn test_parse_champ_select_advice_json() {
         let raw = r#"```json
-{"headline":"Ưu tiên đấu sĩ chống Rumble ở Top","suggested_picks":[{"champion":"Garen","role":"Counter","reason":"Mạnh từ cấp 6, hồi phục tốt"}],"suggested_bans":["Vayne"],"swap_strategy":"Đổi thứ tự pick xuống #5 với Sup để né bị counter","comp_analysis":"Đội hình thiếu mở giao tranh","tts":"Khóa Garen hoặc xin đổi xuống cuối nhé"}
+{"headline":"Ưu tiên đấu sĩ chống Rumble ở Top","suggested_picks":[{"champion":"Garen","role":"Counter","reason":"Hồi phục tốt ở đường"}],"suggested_bans":["Vayne"],"swap_strategy":"Đổi thứ tự pick xuống #5 với Sup để né bị counter","comp_analysis":"Đội hình thiếu mở giao tranh","tts":"Khóa Garen hoặc xin đổi xuống cuối nhé"}
 ```"#;
         let adv = parse_champ_select_advice(raw, 450);
         assert_eq!(adv.suggested_picks.len(), 1);

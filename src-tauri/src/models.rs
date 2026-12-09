@@ -5,16 +5,12 @@ use serde::{Deserialize, Serialize};
 pub struct AppConfig {
     pub player_name: String,
     pub strat_model: String,
-    pub vision_model: String,
     #[serde(default = "default_champ_select_model")]
     pub champ_select_model: String,
     #[serde(default = "default_insight_model")]
     pub insight_model: String,
     pub periodic_strat_secs: u64,
-    pub minimap_interval_secs: u64,
-    pub tab_prompt_interval_secs: u64,
     pub tts_enabled: bool,
-    pub vision_enabled: bool,
     pub overlay_enabled: bool,
     pub tts_rate: i32,
     #[serde(default = "default_tts_provider")]
@@ -58,7 +54,7 @@ fn default_voice_ptt_key() -> String {
 }
 
 fn default_overlay_peek_on_new_quest() -> bool {
-    true
+    false
 }
 
 fn default_voice_status() -> String {
@@ -82,14 +78,10 @@ impl Default for AppConfig {
         Self {
             player_name: "NamPE15".to_string(),
             strat_model: "gemini-4-hydrogen-low".to_string(),
-            vision_model: "gemini-4-hydrogen-low".to_string(),
             champ_select_model: default_champ_select_model(),
             insight_model: default_insight_model(),
-            periodic_strat_secs: 15,
-            minimap_interval_secs: 8,
-            tab_prompt_interval_secs: 75,
+            periodic_strat_secs: 45,
             tts_enabled: true,
-            vision_enabled: true,
             overlay_enabled: true,
             tts_rate: 2,
             tts_provider: default_tts_provider(),
@@ -315,37 +307,6 @@ pub struct TrackedEvent {
     pub urgent_llm: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct MinimapChampionSpot {
-    pub champion: String,
-    pub position: String, // "Top" | "Mid" | "Bot" | "River" | "TopJungle" | "BotJungle" | "DragonPit" | "BaronPit" | "Base" | "Unknown"
-    #[serde(default)]
-    pub team: String, // "enemy" | "ally" | "unknown"
-    #[serde(default)]
-    pub status: String, // "visible" | "missing" | "ganking" | "low_hp" | "pushing" | "recalling"
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VisionInsight {
-    pub id: String,
-    pub kind: String, // "minimap" | "tab"
-    pub game_time: String,
-    pub timestamp: String,
-    #[serde(default)]
-    pub champions: Vec<MinimapChampionSpot>,
-    pub visible_enemies: Vec<String>,
-    pub missing_enemies: Vec<String>,
-    pub wave_state: String,
-    pub opportunity: String,
-    pub danger: String,
-    pub objective_timers: String,
-    pub summary: String,
-    pub latency_ms: u64,
-    pub preview_b64: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StratCall {
@@ -461,9 +422,7 @@ pub struct EngineStatus {
     pub running: bool,
     pub phase: String, // "idle" | "waiting" | "in_game" | "ended"
     pub conversation_id: Option<String>,
-    pub tab_status: String, // "idle" | "waiting" | "captured"
     pub agy_busy: bool,
-    pub vision_busy: bool,
     pub lol_window: Option<LolWindowInfo>,
     pub overlay_visible: bool,
     pub overlay_locked: bool,
@@ -480,9 +439,7 @@ impl Default for EngineStatus {
             running: false,
             phase: "idle".to_string(),
             conversation_id: None,
-            tab_status: "idle".to_string(),
             agy_busy: false,
-            vision_busy: false,
             lol_window: None,
             overlay_visible: false,
             overlay_locked: true,
@@ -575,8 +532,6 @@ pub struct UiBootstrapState {
     pub snapshot: Option<MatchSnapshot>,
     pub events: Vec<TrackedEvent>,
     pub strats: Vec<StratCall>,
-    pub last_minimap: Option<VisionInsight>,
-    pub last_tab: Option<VisionInsight>,
     pub latest_build_hint: Option<String>,
     #[serde(default)]
     pub build_path: Vec<BuildPathItem>,

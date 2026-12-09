@@ -26,6 +26,15 @@ pub fn format_game_time(secs: u64) -> String {
     format!("{:02}:{:02}", secs / 60, secs % 60)
 }
 
+/// Riot policy disallows aggregating/displaying data for Brawl and League Classic.
+/// Note: standard Summoner's Rift uses `CLASSIC` and MUST NOT be blocked.
+pub fn is_restricted_game_mode(mode: &str) -> bool {
+    matches!(
+        mode.trim().to_uppercase().as_str(),
+        "BRAWL" | "LEAGUECLASSIC" | "LEAGUE_CLASSIC"
+    )
+}
+
 fn player_ign(p: &PlayerEntry) -> String {
     p.riot_id_game_name
         .as_deref()
@@ -36,6 +45,9 @@ fn player_ign(p: &PlayerEntry) -> String {
 }
 
 pub fn normalize_snapshot(raw: &AllGameData, preferred_ign: &str) -> Option<MatchSnapshot> {
+    if is_restricted_game_mode(&raw.game_data.game_mode) {
+        return None;
+    }
     if raw.game_data.game_mode.is_empty() && raw.all_players.is_empty() {
         return None;
     }
@@ -249,5 +261,16 @@ mod tests {
         assert_eq!(snap.enemies[0].display_label, "Rumble (hdhdhdhd)");
         assert_eq!(snap.enemies[0].respawn_secs, 12);
         assert_eq!(snap.recent_objectives.len(), 1);
+    }
+
+    #[test]
+    fn test_restricted_game_modes() {
+        assert!(is_restricted_game_mode("BRAWL"));
+        assert!(is_restricted_game_mode("brawl"));
+        assert!(is_restricted_game_mode("LEAGUECLASSIC"));
+        assert!(is_restricted_game_mode("league_classic"));
+        assert!(!is_restricted_game_mode("CLASSIC"));
+        assert!(!is_restricted_game_mode("ARAM"));
+        assert!(!is_restricted_game_mode("SWIFTPLAY"));
     }
 }

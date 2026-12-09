@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   Flame,
   Info,
-  Keyboard,
   Lock,
   Mic,
   Move,
@@ -44,7 +43,6 @@ export const OverlayView: React.FC = () => {
   const [buildPath, setBuildPath] = useState<BuildPathItem[]>([]);
   const [ownedItems, setOwnedItems] = useState<ItemSnapshot[]>([]);
   const [latestBuildHint, setLatestBuildHint] = useState<string | null>(null);
-  const [tabStatus, setTabStatus] = useState<string>("idle");
   const [voiceStatus, setVoiceStatus] = useState<string>("idle");
   const [phase, setPhase] = useState<string>("waiting");
   const [overlayLocked, setOverlayLocked] = useState<boolean>(true);
@@ -54,7 +52,6 @@ export const OverlayView: React.FC = () => {
   useEffect(() => {
     invoke<UiBootstrapState>("get_initial_state")
       .then((boot) => {
-        setTabStatus(boot.status.tabStatus);
         setVoiceStatus(boot.status.voiceStatus || "idle");
         setPhase(boot.status.phase);
         setOverlayLocked(boot.status.overlayLocked);
@@ -76,7 +73,6 @@ export const OverlayView: React.FC = () => {
     }).then((u) => unlisteners.push(u));
 
     listen<EngineStatus>("lol:engine_status", (e) => {
-      setTabStatus(e.payload.tabStatus);
       setVoiceStatus(e.payload.voiceStatus || "idle");
       setPhase(e.payload.phase);
       setOverlayLocked(e.payload.overlayLocked);
@@ -164,7 +160,7 @@ export const OverlayView: React.FC = () => {
 
   return (
     <div className="w-screen h-screen bg-transparent p-1 flex flex-col gap-1 select-none">
-      {/* Frosted High-Contrast Hextech Overlay Container (TAB-Only Left Gutter) */}
+      {/* Frosted High-Contrast Overlay Container (TAB-Only Left Gutter) */}
       <div
         onMouseDown={handleStartDrag}
         className={`flex flex-col gap-1.5 rounded-[3px] p-1.5 bg-[#010A13]/95 hex-overlay-surface shadow-[0_10px_28px_rgba(0,0,0,0.92)] transition ${
@@ -203,7 +199,7 @@ export const OverlayView: React.FC = () => {
           </div>
         )}
 
-        {/* Active Voice / TAB Prompt Badges */}
+        {/* Active Voice Badge */}
         {(voiceStatus === "recording" || voiceStatus === "thinking") && (
           <div
             className={`inline-flex items-center gap-1.5 self-start px-2 py-0.5 rounded-[2px] border font-lol-display font-bold tracking-wider uppercase text-[10px] animate-pulse ${
@@ -214,12 +210,6 @@ export const OverlayView: React.FC = () => {
           >
             <Mic className="w-3 h-3" />
             {voiceStatus === "recording" ? t.voiceRecording : t.voiceThinking}
-          </div>
-        )}
-
-        {tabStatus === "waiting" && (
-          <div className="inline-flex items-center gap-1.5 self-start px-2 py-0.5 rounded-[2px] bg-[#1F1707]/95 border border-[#C89B3C] text-[#F0E6D2] font-lol-display font-bold tracking-wider uppercase text-[10px] animate-pulse">
-            <Keyboard className="w-3 h-3 text-[#C89B3C]" /> {t.pressTabOverlay}
           </div>
         )}
 
@@ -236,7 +226,7 @@ export const OverlayView: React.FC = () => {
           latestBuildHint && <BuildHintBadge hint={latestBuildHint} compact />
         )}
 
-        {/* Top 3 Quests Sorted by Importance Descending */}
+        {/* Top 3 Macro Hints Sorted by Importance Descending */}
         {top3Quests.length > 0 ? (
           <div className="space-y-1">
             <div className="flex items-center justify-between px-0.5">

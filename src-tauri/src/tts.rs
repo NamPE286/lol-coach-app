@@ -82,19 +82,13 @@ fn edge_rate_from_ui_rate(rate: i32) -> i32 {
 }
 
 const PREWARM_PHRASES_VI: &[&str] = &[
-    "TAB giùm mình",
-    "OK",
     "Xem tin nhắn coach",
-    "Máu yếu, biến về ngay",
     "Vào trận rồi",
     "Hết trận, xem tổng kết",
 ];
 
 const PREWARM_PHRASES_EN: &[&str] = &[
-    "TAB for me",
-    "OK",
     "Check coach message",
-    "Back off, recall now",
     "Match started",
     "Match ended, generating analysis",
 ];

@@ -22,20 +22,15 @@ import type {
   StratCall,
   TrackedEvent,
   UiBootstrapState,
-  VisionInsight,
 } from "./types";
 
 const DEFAULT_CONFIG: AppConfig = {
   playerName: "NamPE15",
   stratModel: "gemini-4-hydrogen-low",
-  visionModel: "gemini-4-hydrogen-low",
   champSelectModel: "gemini-4-hydrogen-low",
   insightModel: "gemini-4-neon-xhigh",
-  periodicStratSecs: 15,
-  minimapIntervalSecs: 8,
-  tabPromptIntervalSecs: 75,
+  periodicStratSecs: 45,
   ttsEnabled: true,
-  visionEnabled: true,
   overlayEnabled: true,
   ttsRate: 2,
   ttsProvider: "edge_vi_male",
@@ -44,7 +39,7 @@ const DEFAULT_CONFIG: AppConfig = {
   ttsLanguage: "vi",
   voiceEnabled: true,
   voicePttKey: "mouse3",
-  overlayPeekOnNewQuest: true,
+  overlayPeekOnNewQuest: false,
 };
 
 type AppTab = "strat" | "players" | "summary";
@@ -54,9 +49,7 @@ export function App() {
   const [status, setStatus] = useState<EngineStatus>({
     running: true,
     phase: "waiting",
-    tabStatus: "idle",
     agyBusy: false,
-    visionBusy: false,
     lolWindow: null,
     overlayVisible: false,
     overlayLocked: true,
@@ -66,8 +59,6 @@ export function App() {
   const [snapshot, setSnapshot] = useState<MatchSnapshot | null>(null);
   const [events, setEvents] = useState<TrackedEvent[]>([]);
   const [strats, setStrats] = useState<StratCall[]>([]);
-  const [lastMinimap, setLastMinimap] = useState<VisionInsight | null>(null);
-  const [lastTab, setLastTab] = useState<VisionInsight | null>(null);
   const [latestBuildHint, setLatestBuildHint] = useState<string | null>(null);
   const [buildPath, setBuildPath] = useState<BuildPathItem[]>([]);
   const [champSelect, setChampSelect] = useState<ChampSelectSnapshot | null>(null);
@@ -86,8 +77,6 @@ export function App() {
         setSnapshot(boot.snapshot);
         setEvents(boot.events);
         setStrats(boot.strats);
-        setLastMinimap(boot.lastMinimap);
-        setLastTab(boot.lastTab);
         setLatestBuildHint(boot.latestBuildHint ?? null);
         setBuildPath(boot.buildPath || []);
         setChampSelect(boot.champSelect ?? null);
@@ -134,13 +123,6 @@ export function App() {
     listen<ChampSelectAdvice | null>("lol:champ_select_advice", (e) => {
       setChampSelectAdvice(e.payload ?? null);
     }).then((u) => unlisteners.push(u));
-    listen<VisionInsight>("lol:vision", (e) => {
-      if (e.payload.kind === "tab") {
-        setLastTab(e.payload);
-      } else {
-        setLastMinimap(e.payload);
-      }
-    }).then((u) => unlisteners.push(u));
     listen<MatchSummary>("lol:summary", (e) => {
       setSummary(e.payload);
       setActiveTab("summary");
@@ -167,10 +149,6 @@ export function App() {
   const handleToggleOverlayLocked = async () => {
     const next = !status.overlayLocked;
     await invoke("set_overlay_locked", { locked: next });
-  };
-
-  const handleRequestTab = async () => {
-    await invoke("request_tab_now");
   };
 
   const handleTriggerStrat = async () => {
@@ -212,32 +190,6 @@ export function App() {
     await invoke("regenerate_match_insight");
   };
 
-  const handleTestMinimap = async () => {
-    try {
-      const b64 = await invoke<string>("test_minimap_capture");
-      setLastMinimap({
-        id: "manual",
-        kind: "minimap",
-        gameTime: snapshot?.gameTime ?? "00:00",
-        timestamp: new Date().toLocaleTimeString(),
-        champions: [],
-        visibleEnemies: [],
-        missingEnemies: [],
-        waveState: "Manual 1/4 screen capture test",
-        opportunity: "none",
-        danger: "none",
-        objectiveTimers: "",
-        summary: t.en
-          ? "Bottom-right 1/4 capture OK"
-          : "Chụp 1/4 góc dưới phải thành công",
-        latencyMs: 0,
-        previewB64: b64,
-      });
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
   const handleSaveConfig = async (cfg: AppConfig) => {
     const saved = await invoke<AppConfig>("update_config", { config: cfg });
     setConfig(saved);
@@ -265,7 +217,6 @@ export function App() {
         voicePttKey={config.voicePttKey}
         onStart={handleStart}
         onStop={handleStop}
-        onRequestTab={handleRequestTab}
         onTriggerStrat={handleTriggerStrat}
         onToggleOverlayVisible={handleToggleOverlayVisible}
         onToggleOverlayLocked={handleToggleOverlayLocked}
@@ -274,7 +225,7 @@ export function App() {
         onOpenSettings={() => setShowSettings(true)}
       />
 
-      {/* LoL Hextech Client Navigation Bar */}
+      {/* Navigation Bar */}
       <nav className="flex items-stretch gap-1 px-4 bg-[#050D1A]/95 border-b border-[#785A28]/60 text-xs">
         <button
           onClick={() => setActiveTab("strat")}
@@ -349,11 +300,9 @@ export function App() {
             ) : (
               <HeroStatusCard
                 snapshot={snapshot}
-                lastMinimap={lastMinimap}
                 latestBuildHint={latestBuildHint}
                 buildPath={buildPath}
                 uiLanguage={config.uiLanguage}
-                onTestMinimap={handleTestMinimap}
               />
             )}
             <StratFeed
@@ -365,11 +314,7 @@ export function App() {
           </section>
 
           <aside className="xl:col-span-4 flex flex-col gap-3 min-h-0 overflow-y-auto pr-0.5">
-            <EventTimeline
-              events={events}
-              lastTab={lastTab}
-              uiLanguage={config.uiLanguage}
-            />
+            <EventTimeline events={events} uiLanguage={config.uiLanguage} />
           </aside>
         </main>
       )}
@@ -407,6 +352,10 @@ export function App() {
           )}
         </main>
       )}
+
+      <footer className="px-4 py-1.5 bg-[#040A14]/95 border-t border-[#463714]/70 text-[10px] text-[#A09B8C] text-center leading-tight shrink-0">
+        {t.riotDisclaimer}
+      </footer>
 
       {showSettings && (
         <SettingsModal

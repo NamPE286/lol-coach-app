@@ -1,4 +1,3 @@
-mod capture;
 mod coach;
 mod events;
 mod input;
@@ -10,7 +9,6 @@ mod tts;
 mod voice;
 mod window_tracker;
 
-use capture::{capture_region, CaptureMode};
 use coach::{start_coaching, stop_coaching, SharedCoachState};
 use models::{AppConfig, UiBootstrapState};
 use std::sync::{atomic::Ordering, Arc};
@@ -47,9 +45,8 @@ async fn update_config(
     state.tts.set_rate(config.tts_rate);
     state.tts.set_provider(config.tts_provider.clone());
     state.tts.set_language(&config.tts_language);
-    if let Some(ref tt) = *state.tab_trigger.read().await {
-        tt.set_vision_enabled(config.vision_enabled);
-        tt.set_voice_config(config.voice_enabled, &config.voice_ptt_key);
+    if let Some(ref im) = *state.input_monitor.read().await {
+        im.set_voice_config(config.voice_enabled, &config.voice_ptt_key);
     }
     if !config.overlay_peek_on_new_quest {
         state.overlay_peek_until_ms.store(0, Ordering::Relaxed);
@@ -80,11 +77,11 @@ async fn update_config(
             let manual_show = state.overlay_manual_show.load(Ordering::Relaxed);
             let custom_pos = state.overlay_custom_position.load(Ordering::Relaxed);
             let tab_held = state
-                .tab_trigger
+                .input_monitor
                 .read()
                 .await
                 .as_ref()
-                .map(|tt| tt.is_tab_held())
+                .map(|im| im.is_tab_held())
                 .unwrap_or(false);
             let lol_minimized = lol_win.found && lol_win.is_minimized;
             let peek_active = config.overlay_peek_on_new_quest
@@ -181,11 +178,11 @@ async fn set_overlay_locked(
             )
         };
         let tab_held = state
-            .tab_trigger
+            .input_monitor
             .read()
             .await
             .as_ref()
-            .map(|tt| tt.is_tab_held())
+            .map(|im| im.is_tab_held())
             .unwrap_or(false);
         let peek_active = state.config.read().await.overlay_peek_on_new_quest
             && input::now_epoch_ms() < state.overlay_peek_until_ms.load(Ordering::Relaxed);
@@ -247,30 +244,6 @@ async fn reset_overlay_position(
 }
 
 #[tauri::command]
-async fn request_tab_now(
-    app: AppHandle,
-    state: State<'_, Arc<SharedCoachState>>,
-) -> Result<bool, String> {
-    if let Some(ref tt) = *state.tab_trigger.read().await {
-        let armed = tt.request_tab(&state.tts);
-        if armed {
-            let mut st = state.status.write().await;
-            st.tab_status = "waiting".to_string();
-            let _ = app.emit("lol:engine_status", st.clone());
-        }
-        Ok(armed)
-    } else {
-        let cue = if state.tts.is_vietnamese() {
-            "TAB giùm mình"
-        } else {
-            "TAB for me"
-        };
-        state.tts.speak_async(cue, true);
-        Ok(false)
-    }
-}
-
-#[tauri::command]
 async fn trigger_strat_now(state: State<'_, Arc<SharedCoachState>>) -> Result<bool, String> {
     if let Some(ref tx) = *state.strat_tx.read().await {
         let _ = tx.send(coach::StratSignal {
@@ -295,16 +268,6 @@ async fn capture_ptt_key() -> Result<Option<String>, String> {
 async fn test_tts(text: String, state: State<'_, Arc<SharedCoachState>>) -> Result<(), String> {
     state.tts.speak_async(text, true);
     Ok(())
-}
-
-#[tauri::command]
-async fn test_minimap_capture() -> Result<String, String> {
-    let res = tokio::task::spawn_blocking(|| {
-        capture_region(CaptureMode::MinimapQuarter, "minimap_test.jpg")
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    Ok(res.preview_b64)
 }
 
 #[tauri::command]
@@ -428,11 +391,9 @@ pub fn run() {
             set_overlay_visible,
             set_overlay_locked,
             reset_overlay_position,
-            request_tab_now,
             trigger_strat_now,
             capture_ptt_key,
             test_tts,
-            test_minimap_capture,
             update_goal_status,
             regenerate_match_insight,
             list_agy_models,

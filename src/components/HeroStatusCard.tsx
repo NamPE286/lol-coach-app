@@ -1,26 +1,22 @@
 import React from "react";
-import { Coins, Heart, Eye, RefreshCw } from "lucide-react";
-import type { BuildPathItem, MatchSnapshot, VisionInsight } from "../types";
+import { Check, Coins, Compass, Heart } from "lucide-react";
+import type { BuildPathItem, MatchSnapshot } from "../types";
 import { BuildHintBadge, BuildPathGrid, ItemIconRow } from "./ItemIcon";
 import { ChampionAvatar } from "./ChampionAvatar";
 import { getUiStrings } from "../i18n";
 
 interface HeroStatusCardProps {
   snapshot: MatchSnapshot | null;
-  lastMinimap: VisionInsight | null;
   latestBuildHint?: string | null;
   buildPath?: BuildPathItem[];
   uiLanguage: string;
-  onTestMinimap: () => void;
 }
 
 export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
   snapshot,
-  lastMinimap,
   latestBuildHint,
   buildPath = [],
   uiLanguage,
-  onTestMinimap,
 }) => {
   const t = getUiStrings(uiLanguage);
   const me = snapshot?.me;
@@ -142,67 +138,24 @@ export const HeroStatusCard: React.FC<HeroStatusCardProps> = ({
         )}
       </div>
 
-      <div className="hex-panel p-3 flex flex-col justify-between">
+      <div className="hex-panel p-3.5 flex flex-col justify-between">
         <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-[#463714]/80">
           <span className="font-lol-display flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#C8AA6E]">
-            <Eye className="w-3.5 h-3.5 text-[#0AC8B9]" /> {t.minimapTitle}
+            <Compass className="w-3.5 h-3.5 text-[#0AC8B9]" /> {t.macroScopeTitle}
           </span>
-          <button
-            onClick={onTestMinimap}
-            className="hex-btn flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5"
-          >
-            <RefreshCw className="w-3 h-3 text-[#C8AA6E]" /> {t.snapBtn}
-          </button>
+          <span className="px-1.5 py-0.5 rounded-[2px] bg-[#07262B] border border-[#0AC8B9]/50 font-mono text-[9px] text-[#CDFAFA] uppercase">
+            TOS SAFE
+          </span>
         </div>
 
-        {lastMinimap?.previewB64 ? (
-          <div className="space-y-1.5">
-            <img
-              src={`data:image/jpeg;base64,${lastMinimap.previewB64}`}
-              alt="Minimap 1/4 crop"
-              className="w-full h-24 object-cover rounded-[2px] border border-[#785A28]"
-            />
-            {lastMinimap.champions && lastMinimap.champions.length > 0 ? (
-              <div className="flex flex-wrap gap-1">
-                {lastMinimap.champions.slice(0, 5).map((c, idx) => {
-                  const isMissing =
-                    c.position.toLowerCase() === "unknown" ||
-                    c.status.toLowerCase() === "missing";
-                  const isDanger =
-                    c.status.toLowerCase() === "ganking" ||
-                    c.position.toLowerCase() === "river";
-                  return (
-                    <span
-                      key={`${c.champion}-${idx}`}
-                      title={`team=${c.team}, status=${c.status}`}
-                      className={`px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono border ${
-                        isDanger
-                          ? "bg-[#3B1016] text-[#FFD0D2] border-[#D13639]"
-                          : isMissing
-                          ? "bg-[#010A13] text-[#A09B8C] border-[#463714]"
-                          : "bg-[#071C28] text-[#CDFAFA] border-[#0AC8B9]/60"
-                      }`}
-                    >
-                      {c.champion} · {c.position}
-                    </span>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-[11px] text-[#E4DBC8] line-clamp-2 leading-snug">
-                {lastMinimap.summary || lastMinimap.waveState || "Minimap"}
-              </p>
-            )}
-            <div className="flex items-center justify-between text-[10px] text-[#A09B8C] font-mono">
-              <span>{lastMinimap.timestamp}</span>
-              {lastMinimap.latencyMs > 0 && <span>{lastMinimap.latencyMs}ms</span>}
-            </div>
-          </div>
-        ) : (
-          <div className="h-28 rounded-[2px] border border-dashed border-[#463714] bg-[#010A13]/60 flex items-center justify-center text-xs text-[#A09B8C] text-center px-3">
-            {t.minimapEmpty}
-          </div>
-        )}
+        <ul className="space-y-2 text-[11.5px] text-[#E4DBC8] flex-1 flex flex-col justify-center">
+          {t.macroScopeItems.map((line, idx) => (
+            <li key={idx} className="flex items-start gap-2 leading-snug">
+              <Check className="w-3.5 h-3.5 text-[#0AC8B9] shrink-0 mt-0.5" />
+              <span>{line}</span>
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );

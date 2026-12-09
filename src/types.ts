@@ -63,14 +63,10 @@ export interface AgyModelOption {
 export interface AppConfig {
   playerName: string;
   stratModel: string;
-  visionModel: string;
   champSelectModel: string;
   insightModel: string;
   periodicStratSecs: number;
-  minimapIntervalSecs: number;
-  tabPromptIntervalSecs: number;
   ttsEnabled: boolean;
-  visionEnabled: boolean;
   overlayEnabled: boolean;
   ttsRate: number;
   ttsProvider: string;
@@ -183,30 +179,6 @@ export interface TrackedEvent {
   urgentLlm: boolean;
 }
 
-export interface MinimapChampionSpot {
-  champion: string;
-  position: string;
-  team: string;
-  status: string;
-}
-
-export interface VisionInsight {
-  id: string;
-  kind: "minimap" | "tab" | string;
-  gameTime: string;
-  timestamp: string;
-  champions: MinimapChampionSpot[];
-  visibleEnemies: string[];
-  missingEnemies: string[];
-  waveState: string;
-  opportunity: string;
-  danger: string;
-  objectiveTimers: string;
-  summary: string;
-  latencyMs: number;
-  previewB64?: string | null;
-}
-
 export interface StratCall {
   id: string;
   shortId: string;
@@ -299,9 +271,7 @@ export interface EngineStatus {
   running: boolean;
   phase: "idle" | "waiting" | "in_game" | "ended" | string;
   conversationId?: string | null;
-  tabStatus: "idle" | "waiting" | "captured" | string;
   agyBusy: boolean;
-  visionBusy: boolean;
   lolWindow?: LolWindowInfo | null;
   overlayVisible: boolean;
   overlayLocked: boolean;
@@ -316,8 +286,6 @@ export interface UiBootstrapState {
   snapshot: MatchSnapshot | null;
   events: TrackedEvent[];
   strats: StratCall[];
-  lastMinimap: VisionInsight | null;
-  lastTab: VisionInsight | null;
   latestBuildHint?: string | null;
   buildPath: BuildPathItem[];
   champSelect?: ChampSelectSnapshot | null;

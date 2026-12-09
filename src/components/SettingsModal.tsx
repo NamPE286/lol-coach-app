@@ -283,16 +283,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div>
-            <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-              In-Game Name
-            </label>
-            <input
-              type="text"
-              value={form.playerName}
-              onChange={(e) => setForm({ ...form, playerName: e.target.value })}
-              className="hex-input w-full px-3 py-2"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
+                In-Game Name
+              </label>
+              <input
+                type="text"
+                value={form.playerName}
+                onChange={(e) => setForm({ ...form, playerName: e.target.value })}
+                className="hex-input w-full px-3 py-2"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
+                {t.macroHintIntervalLabel}
+              </label>
+              <input
+                type="number"
+                min={20}
+                max={180}
+                value={form.periodicStratSecs}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    periodicStratSecs: Number(e.target.value) || 45,
+                  })
+                }
+                className="hex-input w-full px-3 py-2"
+              />
+            </div>
           </div>
 
           {/* Antigravity AI Models per LLM Task */}
@@ -321,7 +342,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
                   {t.stratModelLabel}
@@ -335,26 +356,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="hex-select w-full px-3 py-2"
                 >
                   {optionsWithCurrent(form.stratModel).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-                  {t.visionModelLabel}
-                </label>
-                <select
-                  value={form.visionModel}
-                  title={form.visionModel}
-                  onChange={(e) =>
-                    setForm({ ...form, visionModel: e.target.value })
-                  }
-                  className="hex-select w-full px-3 py-2"
-                >
-                  {optionsWithCurrent(form.visionModel).map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.label}
                     </option>
@@ -445,64 +446,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-                Strat Periodic (s)
-              </label>
-              <input
-                type="number"
-                min={5}
-                max={60}
-                value={form.periodicStratSecs}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    periodicStratSecs: Number(e.target.value) || 15,
-                  })
-                }
-                className="hex-input w-full px-3 py-2"
-              />
-            </div>
-            <div>
-              <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-                Minimap Loop (s)
-              </label>
-              <input
-                type="number"
-                min={4}
-                max={30}
-                value={form.minimapIntervalSecs}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    minimapIntervalSecs: Number(e.target.value) || 8,
-                  })
-                }
-                className="hex-input w-full px-3 py-2"
-              />
-            </div>
-            <div>
-              <label className="block text-[#C8AA6E] font-semibold uppercase tracking-wider text-[10px] mb-1">
-                TAB Prompt (s)
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={300}
-                value={form.tabPromptIntervalSecs}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    tabPromptIntervalSecs: Number(e.target.value) || 0,
-                  })
-                }
-                className="hex-input w-full px-3 py-2"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-6 pt-1">
             <label className="flex items-center gap-2 text-[#F0E6D2] cursor-pointer">
               <input
                 type="checkbox"
@@ -513,18 +457,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="accent-[#C89B3C]"
               />
               {t.enableTts}
-            </label>
-
-            <label className="flex items-center gap-2 text-[#F0E6D2] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={form.visionEnabled}
-                onChange={(e) =>
-                  setForm({ ...form, visionEnabled: e.target.checked })
-                }
-                className="accent-[#C89B3C]"
-              />
-              {t.enableVision}
             </label>
 
             <label className="flex items-center gap-2 text-[#F0E6D2] cursor-pointer">
@@ -544,7 +476,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <label className="flex items-center gap-2 text-[#CDFAFA] cursor-pointer text-[11px]">
               <input
                 type="checkbox"
-                checked={form.overlayPeekOnNewQuest ?? true}
+                checked={form.overlayPeekOnNewQuest ?? false}
                 onChange={(e) =>
                   setForm({
                     ...form,
@@ -556,6 +488,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {t.enableOverlayPeek}
             </label>
           </div>
+
+          <p className="pt-2 border-t border-[#463714]/60 text-[10px] text-[#A09B8C] leading-relaxed">
+            {t.riotDisclaimer}
+          </p>
         </div>
 
         <div className="flex justify-end gap-2 px-5 py-3 bg-[#050C17] border-t border-[#785A28]/70 shrink-0">

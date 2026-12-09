@@ -13,34 +13,41 @@ export function getUiStrings(lang: string | undefined) {
     phaseWaiting: en ? "AUTO WATCHING" : "TỰ ĐỘNG CHỜ TRẬN",
     phaseEnded: en ? "MATCH ENDED" : "TRẬN ĐÃ KẾT THÚC",
     phaseIdle: en ? "PAUSED" : "ĐÃ TẠM DỪNG",
-    tabWaiting: en ? "PRESS TAB..." : "CHỜ BẤM TAB...",
     autoEnable: en ? "Enable Auto" : "Bật Tự Động",
     autoOn: en ? "Auto: ON" : "Auto: Bật",
-    askTab: en ? "Ask TAB" : "Xin TAB",
-    stratNow: en ? "Strat Now" : "Strat Ngay",
+    stratNow: en ? "Macro Hint" : "Gợi ý Macro",
     overlay: "Overlay",
-    tabLiveStrat: en ? "Live Strat & Goals" : "Live Strat & Mục tiêu",
+    tabLiveStrat: en ? "Macro Hints & Goals" : "Gợi ý & Mục tiêu Macro",
     tabPlayers: en ? "Players & Items" : "Players & Trang bị",
     tabOverview: en ? "Overview & Insight" : "Overview & Insight",
-    // HeroStatusCard
+    // HeroStatusCard & Macro Scope
     respawn: en ? "RESPAWN" : "HỒI SINH",
     health: en ? "Health" : "Sinh lực",
     noItemsYet: en ? "No items purchased yet" : "Chưa mua trang bị",
     waitingApi: en ? "Waiting for Summoner's Rift" : "Đang chờ kết nối Summoner's Rift",
-    minimapTitle: en ? "Minimap 1/4 Radar" : "Minimap 1/4 Radar",
-    snapBtn: en ? "Snap" : "Chụp",
-    minimapEmpty: en
-      ? "Bottom-right 1/4 capture appears when in game or on Snap"
-      : "Ảnh 1/4 góc dưới phải sẽ hiển thị khi vào trận hoặc bấm Chụp",
+    macroScopeTitle: en ? "Macro Coach Mode" : "Chế độ Macro Coach",
+    macroScopeItems: en
+      ? [
+          "Official Live Client API only (127.0.0.1:2999)",
+          "Macro hints & item options only",
+          "No gank or cooldown alerts",
+          "No skill-key tracking or screen capture",
+        ]
+      : [
+          "Chỉ dùng Live Client API chính thức (127.0.0.1:2999)",
+          "Chỉ gợi ý chiến thuật macro & lựa chọn trang bị",
+          "Không báo gank hay đếm hồi chiêu",
+          "Không theo dõi phím chiêu hay chụp màn hình",
+        ],
     // StratFeed
-    goalsTitle: en ? "Tactical Objectives" : "Mục tiêu chiến thuật",
+    goalsTitle: en ? "Macro Hints & Goals" : "Gợi ý & Mục tiêu Macro",
     filterAll: en ? "All" : "Tất cả",
     filterPending: en ? "Pending" : "Chưa làm",
     filterCompleted: en ? "Completed" : "Làm được",
     filterFailed: en ? "Failed" : "Không đạt",
     goalsEmpty: en
-      ? "Tactical objectives (sorted by importance) will appear once the match starts."
-      : "Các mục tiêu chiến thuật (tự động sắp xếp theo độ quan trọng) sẽ xuất hiện khi trận đấu bắt đầu.",
+      ? "Macro hints and strategic options will appear once the match starts."
+      : "Các gợi ý và lựa chọn chiến thuật macro sẽ xuất hiện khi trận đấu bắt đầu.",
     imp5: en ? "★5 CRITICAL" : "★5 KHẨN CẤP",
     imp4: en ? "★4 OPPORTUNITY" : "★4 CƠ HỘI",
     imp3: en ? "★3 IMPORTANT" : "★3 QUAN TRỌNG",
@@ -58,9 +65,8 @@ export function getUiStrings(lang: string | undefined) {
       ? "Waiting for match data (Live Client API 127.0.0.1:2999)"
       : "Chưa có dữ liệu trận đấu (Live Client API 127.0.0.1:2999)",
     // EventTimeline
-    eventFeedTitle: en ? "Event Feed & TAB" : "Nhật ký sự kiện & TAB",
+    eventFeedTitle: en ? "Macro Event Log" : "Nhật ký sự kiện Macro",
     eventsUnit: en ? "events" : "sự kiện",
-    tabBoardLabel: en ? "TAB Scoreboard" : "Bảng điểm TAB",
     noEventsYet: en
       ? "No events tracked in this match yet"
       : "Chưa có sự kiện nào trong trận đấu",
@@ -89,7 +95,7 @@ export function getUiStrings(lang: string | undefined) {
     goalEvalTitle: en ? "Objective Execution" : "Đánh giá thực hiện mục tiêu",
     itemEvalTitle: en ? "Itemization Review" : "Đánh giá lên đồ",
     nextGameTitle: en ? "Next Match Priorities" : "Kế hoạch ưu tiên cho trận sau",
-    goalsScorecardTitle: en ? "Tactical Goals Summary" : "Tổng hợp mục tiêu chiến thuật",
+    goalsScorecardTitle: en ? "Macro Goals Summary" : "Tổng hợp mục tiêu Macro",
     objectivesTimelineTitle: en
       ? "Major Objectives & Minute Timeline"
       : "Mục tiêu lớn & Tiến trình từng phút",
@@ -106,10 +112,9 @@ export function getUiStrings(lang: string | undefined) {
     buildPathTitle: en ? "RECOMMENDED BUILD PATH" : "LỘ TRÌNH LÊN ĐỒ",
     nextItemBadge: en ? "NEXT" : "TIẾP",
     ownedItemBadge: en ? "OWNED" : "ĐÃ CÓ",
-    questsTitle: en ? "TOP QUESTS" : "MỤC TIÊU HÀNG ĐẦU",
-    pressTabOverlay: en ? "PRESS TAB FOR COACH (5s)" : "BẤM TAB GIÙM COACH (5s)",
-    overlayWatching: en ? "LC · COACHING MATCH" : "LC · ĐANG THEO DÕI TRẬN",
-    overlayReady: en ? "LC OVERLAY READY" : "LC OVERLAY SẴN SÀNG",
+    questsTitle: en ? "MACRO HINTS" : "GỢI Ý MACRO",
+    overlayWatching: en ? "MC · MACRO COACH ACTIVE" : "MC · MACRO COACH ĐANG THEO DÕI",
+    overlayReady: en ? "MACRO OVERLAY READY" : "MACRO OVERLAY SẴN SÀNG",
     switchBorderlessShort: en
       ? "Switch LoL to Borderless"
       : "Chuyển LoL sang Borderless",
@@ -127,7 +132,7 @@ export function getUiStrings(lang: string | undefined) {
     voiceThinking: en ? "Coach replying..." : "Coach đang trả lời...",
     youSaidLabel: en ? "You" : "Bạn",
     // Settings
-    settingsTitle: en ? "Hextech Coach Settings" : "Cài đặt Hextech Coach",
+    settingsTitle: en ? "Macro Coach Settings" : "Cài đặt Macro Coach",
     sectionLanguages: en ? "Language Settings" : "Cài đặt Ngôn ngữ",
     uiLangLabel: en ? "App & Coach Text Language" : "Ngôn ngữ giao diện & phân tích (UI)",
     gameLangLabel: en ? "In-Game Terms (Items, Spells, Objectives)" : "Ngôn ngữ In-Game (Vật phẩm, chiêu, mục tiêu)",
@@ -140,23 +145,22 @@ export function getUiStrings(lang: string | undefined) {
     refreshModelsBtn: en ? "Refresh" : "Tải lại",
     modelsLoadedCount: en ? "models" : "model",
     stratModelLabel: en
-      ? "Live Strat, Loading Prep & Voice"
-      : "Chiến thuật trận, Loading Prep & Voice",
-    visionModelLabel: en
-      ? "Vision (Minimap 1/4 & TAB)"
-      : "Thị giác (Minimap 1/4 & TAB)",
+      ? "Macro Hints, Loading Prep & Voice"
+      : "Gợi ý Macro, Loading Prep & Voice",
     champSelectModelLabel: en
       ? "Ban / Pick Draft Coach"
       : "Coach Cấm / Chọn (Ban/Pick)",
     insightModelLabel: en
       ? "Post-Match Deep AI Insight"
       : "Phân tích chuyên sâu sau trận",
+    macroHintIntervalLabel: en
+      ? "Macro Hint Interval (s)"
+      : "Chu kỳ gợi ý Macro (s)",
     enableTts: en ? "Enable TTS (No Beeps)" : "Bật TTS (Không Bíp)",
-    enableVision: en ? "Minimap 1/4 + TAB Vision" : "Minimap 1/4 + TAB Vision",
     enableOverlay: en ? "In-Game Overlay" : "Overlay trong game",
     enableOverlayPeek: en
-      ? "Auto-peek overlay on new quest (off = TAB only)"
-      : "Tự hiện overlay vài giây khi có quest mới (tắt = chỉ xem khi giữ TAB)",
+      ? "Auto-peek overlay on new macro hint (off = TAB only)"
+      : "Tự hiện overlay vài giây khi có gợi ý mới (tắt = chỉ xem khi giữ TAB)",
     // Champ Select Coach
     champSelectTitle: en ? "LIVE BAN / PICK COACH" : "COACH CẤM / CHỌN TRỰC TIẾP",
     yourTurnBan: en ? "YOUR TURN: BAN" : "LƯỢT BẠN: CẤM TƯỚNG",
@@ -175,5 +179,7 @@ export function getUiStrings(lang: string | undefined) {
       : "Đang phân tích đội hình cấm chọn & gợi ý đổi lane/tướng...",
     cancel: en ? "Cancel" : "Hủy",
     save: en ? "Save Settings" : "Lưu cài đặt",
+    riotDisclaimer:
+      "Macro Coach isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.",
   };
 }
