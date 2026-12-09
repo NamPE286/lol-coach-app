@@ -175,15 +175,8 @@ export function App() {
     await invoke("test_tts", { text: sample });
   };
 
-  const handleUpdateGoalStatus = async (
-    id: string,
-    nextStatus: "pending" | "completed" | "failed"
-  ) => {
-    await invoke("update_goal_status", {
-      id,
-      status: nextStatus,
-      reason: null,
-    });
+  const handleRefreshQuests = async () => {
+    await invoke("refresh_quests");
   };
 
   const handleRegenerateInsight = async () => {
@@ -309,7 +302,7 @@ export function App() {
               strats={strats}
               conversationId={status.conversationId}
               uiLanguage={config.uiLanguage}
-              onUpdateGoalStatus={handleUpdateGoalStatus}
+              onRefreshQuests={handleRefreshQuests}
             />
           </section>
 

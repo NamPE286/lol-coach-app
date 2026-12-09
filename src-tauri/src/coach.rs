@@ -762,6 +762,21 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         }
                     }
 
+                    if tick_count % 5 == 0 {
+                        let vi_prune = state_api.tts.is_vietnamese();
+                        let pruned_sync = {
+                            let mut log = state_api.strats.write().await;
+                            if prune_expired_quests(&mut log, snap.game_time_secs, vi_prune) {
+                                Some(log.clone())
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(synced) = pruned_sync {
+                            let _ = app_api.emit("lol:strats_sync", synced);
+                        }
+                    }
+
                     prev_snap = Some(snap);
                     tokio::time::sleep(Duration::from_millis(1000)).await;
                 }
@@ -1451,9 +1466,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             };
 
             let active_goals: Vec<StratCall> = {
-                let log = state_strat.strats.read().await;
+                let mut log = state_strat.strats.write().await;
                 if log.is_empty() {
                     goal_seq = 0;
+                } else if prune_expired_quests(&mut log, snap.game_time_secs, vi_tts) {
+                    let _ = app_strat.emit("lol:strats_sync", log.clone());
                 }
                 log.iter()
                     .filter(|s| s.status == "pending")
@@ -1618,6 +1635,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                             }
                         }
                         log.insert(0, call.clone());
+                        prune_expired_quests(&mut log, latest_snap.game_time_secs, vi_tts);
                         if log.len() > 60 {
                             let mut pending_first: Vec<StratCall> =
                                 log.iter().filter(|g| g.status == "pending").cloned().collect();
@@ -1685,6 +1703,61 @@ fn parse_mmss_secs(mmss: &str) -> u64 {
     let m = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
     let s = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
     m * 60 + s
+}
+
+pub fn prune_expired_quests(
+    log: &mut [StratCall],
+    current_game_secs: u64,
+    vi: bool,
+) -> bool {
+    let reason = if vi {
+        "Hết hạn / không còn phù hợp".to_string()
+    } else {
+        "Expired / no longer relevant".to_string()
+    };
+    let mut changed = false;
+
+    for q in log.iter_mut() {
+        if q.status != "pending" {
+            continue;
+        }
+        let age = current_game_secs.saturating_sub(q.created_game_secs);
+        let is_start = q.trigger.contains("MatchStart") || q.trigger.contains("LoadingScreenPrep");
+        let expired = if is_start {
+            current_game_secs >= 150 || age >= 150
+        } else if q.importance >= 4 {
+            age >= 180
+        } else {
+            age >= 120
+        };
+        if expired {
+            q.status = "failed".to_string();
+            q.status_reason = Some(reason.clone());
+            changed = true;
+        }
+    }
+
+    let mut pending_indices: Vec<usize> = log
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| q.status == "pending")
+        .map(|(i, _)| i)
+        .collect();
+    if pending_indices.len() > 3 {
+        pending_indices.sort_by(|&a, &b| {
+            log[b]
+                .importance
+                .cmp(&log[a].importance)
+                .then_with(|| log[b].created_game_secs.cmp(&log[a].created_game_secs))
+        });
+        for &idx in pending_indices.iter().skip(3) {
+            log[idx].status = "failed".to_string();
+            log[idx].status_reason = Some(reason.clone());
+            changed = true;
+        }
+    }
+
+    changed
 }
 
 pub fn text_advises_recall(chat: &str, tts: &str) -> bool {
@@ -1880,5 +1953,47 @@ mod tests {
         // Move mode (!locked) or manual pin always shows
         assert!(compute_overlay_should_show(false, false, false, false, false, false, false));
         assert!(compute_overlay_should_show(true, true, true, true, false, false, false));
+    }
+
+    #[test]
+    fn test_prune_expired_quests() {
+        let mk_q = |short_id: &str, trigger: &str, imp: u8, created: u64| StratCall {
+            id: short_id.into(),
+            short_id: short_id.into(),
+            importance: imp,
+            status: "pending".into(),
+            status_reason: None,
+            created_game_secs: created,
+            game_time: "00:00".into(),
+            timestamp: "00:00:00".into(),
+            trigger: trigger.into(),
+            priority: "info".into(),
+            tts: "ok".into(),
+            chat: "quest".into(),
+            build_hint: None,
+            is_macro: false,
+            latency_ms: 100,
+            conversation_id: None,
+            player_said: None,
+        };
+
+        let mut list = vec![
+            mk_q("G1", "MatchStart", 5, 2),
+            mk_q("G2", "Periodic45s", 2, 40),
+            mk_q("G3", "Objective", 4, 50),
+            mk_q("G4", "Periodic45s", 3, 140),
+            mk_q("G5", "Periodic45s", 4, 150),
+            mk_q("G6", "Periodic45s", 5, 160),
+        ];
+        // At 185s: G1 (MatchStart >= 150s), G2 (age 145 >= 120), G3 (age 135 < 180), G4 (age 45), G5 (age 35), G6 (age 25)
+        // G3, G4, G5, G6 would be 4 pending -> G4 (lowest imp among ties or lowest recency) gets pruned to cap at 3
+        assert!(prune_expired_quests(&mut list, 185, true));
+        assert_eq!(list[0].status, "failed"); // MatchStart expired
+        assert_eq!(list[1].status, "failed"); // imp<=3 expired after 120s
+        assert_eq!(list.iter().filter(|q| q.status == "pending").count(), 3);
+        assert_eq!(list[2].status, "pending"); // imp 4 (age 135 < 180)
+        assert_eq!(list[3].status, "failed");  // pruned by top-3 cap
+        assert_eq!(list[4].status, "pending");
+        assert_eq!(list[5].status, "pending");
     }
 }

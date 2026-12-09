@@ -177,8 +177,8 @@ pub fn compute_overlay_rect(lol: &LolWindowInfo) -> (i32, i32, u32, u32) {
     (x, y, w, h)
 }
 
-pub fn compute_overlay_click_through(locked: bool, manual_show: bool, tab_held: bool) -> bool {
-    locked && !manual_show && !tab_held
+pub fn compute_overlay_click_through(locked: bool, _manual_show: bool, _tab_held: bool) -> bool {
+    locked
 }
 
 pub fn apply_overlay_win32_style(
@@ -444,8 +444,8 @@ settings:
     #[test]
     fn test_compute_overlay_click_through() {
         assert!(compute_overlay_click_through(true, false, false));
-        assert!(!compute_overlay_click_through(true, false, true));
-        assert!(!compute_overlay_click_through(true, true, false));
+        assert!(compute_overlay_click_through(true, false, true));
+        assert!(compute_overlay_click_through(true, true, false));
         assert!(!compute_overlay_click_through(false, false, false));
     }
 }

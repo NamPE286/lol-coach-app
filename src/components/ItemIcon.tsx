@@ -133,7 +133,9 @@ export const BuildHintBadge: React.FC<BuildHintBadgeProps> = ({
       }`}
     >
       <Compass className="w-3.5 h-3.5 text-[#C89B3C] shrink-0" />
-      <span className="truncate font-medium flex-1">{hint}</span>
+      <span title={hint} className="line-clamp-2 font-medium flex-1 leading-snug">
+        {hint}
+      </span>
       {matched.length > 0 && (
         <div className="flex items-center gap-1 shrink-0">
           {matched.map((item) => (

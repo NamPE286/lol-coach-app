@@ -410,13 +410,13 @@ pub fn build_strat_prompt(
         };
 
         let shop_hint_rule = if game_lang.eq_ignore_ascii_case("vi") {
-            "5. SHOP RECOMMENDED DIRECTION (`build_hint`) & SITUATIONAL BUILD PATH (`build_path`):\n\
-   - `build_hint`: When advising a reset/purchase or situational counter-build trade-off, fill `build_hint` with the LoL Shop Khuyên dùng (Recommended) direction + VIETNAMESE item name (e.g. \"Khuyên dùng -> Chống SMPT (Kháng Phép): Giáp Thiên Nhiên\"). Leave `\"\"` if no item adjustment is relevant this tick.\n\
-   - `build_path`: A 5-6 COMPLETED/MAJOR item situational roadmap in purchase order (Core 1, Tier-2 Boots, Core 2, Core 3, Situational 4-5 — NO starter items or basic components). Use EXACT Vietnamese LoL client completed item names and short Vietnamese tags (`\"Cốt lõi\"`, `\"Giày\"`, `\"Chống SMPT\"`, `\"Giảm Hồi Máu\"`, `\"Xuyên Giáp\"`, `\"Sống sót\"`), e.g. `[{\"name\":\"Chùy Phản Kích\",\"tag\":\"Cốt lõi\"},{\"name\":\"Giày Thép Gai\",\"tag\":\"Giày\"}]`. Output `build_path` on the FIRST turn (`MatchStart` / `LoadingScreenPrep`) and whenever enemy itemization warrants adapting; output `\"build_path\":[]` if keeping `CURRENT_BUILD_PATH` unchanged."
+            "5. SHOP RECOMMENDED DIRECTION (`build_hint`) & DYNAMIC SITUATIONAL BUILD PATH (`build_path` — INCLUDING SELLING & SWAPPING ITEMS):\n\
+   - `build_hint`: Actively adapt to live match threats (enemy carry xanh, đội hình nhiều SMPT/STVL, nhiều hồi máu, nhiều khống chế, hoặc cuối trận đủ 6 món). Fill `build_hint` with the LoL Shop direction + VIETNAMESE item name. You CAN and SHOULD advise SELLING an existing owned item (starter item, sub-optimal Boots, early snowball item, or weak slot) to swap into a better situational item when needed (e.g. \"Bán Giày Cuồng Nộ -> Đổi Giày Thủy Ngân (địch nhiều CC)\" or \"Bán Khiên Doran / Đổi Áo Choàng Bóng Tối -> Giáp Thiên Thần (cuối trận)\"). Leave `\"\"` only if current build needs no adjustment.\n\
+   - `build_path`: A 5-6 COMPLETED/MAJOR item situational roadmap in purchase order (Core 1, Tier-2 Boots, Core 2, Core 3, Situational 4-5 — NO starter items). Actively UPDATE `build_path` whenever enemy KDA/items warrant counter-building OR selling/replacing a completed item! Use EXACT Vietnamese LoL client completed item names and short tags (`\"Cốt lõi\"`, `\"Giày\"`, `\"Đổi đồ\"`, `\"Chống SMPT\"`, `\"Giảm Hồi Máu\"`, `\"Xuyên Giáp\"`, `\"Cuối trận\"`). Output `\"build_path\":[]` ONLY if keeping `CURRENT_BUILD_PATH` unchanged."
         } else {
-            "5. SHOP RECOMMENDED DIRECTION (`build_hint`) & SITUATIONAL BUILD PATH (`build_path`):\n\
-   - `build_hint`: When advising a reset/purchase or situational counter-build trade-off, fill `build_hint` with the LoL Shop RECOMMENDED direction + ENGLISH item name (e.g. \"Recommended -> Anti-AP (Magic Resist): Force of Nature\"). Leave `\"\"` if no item adjustment is relevant this tick.\n\
-   - `build_path`: A 5-6 COMPLETED/MAJOR item situational roadmap in purchase order (Core 1, Tier-2 Boots, Core 2, Core 3, Situational 4-5 — NO starter items or basic components). Use EXACT English completed item names and short English tags (`\"Core\"`, `\"Boots\"`, `\"Anti-AP\"`, `\"Anti-Heal\"`, `\"Anti-Armor\"`, `\"Survival\"`), e.g. `[{\"name\":\"Stridebreaker\",\"tag\":\"Core\"},{\"name\":\"Plated Steelcaps\",\"tag\":\"Boots\"}]`. Output `build_path` on the FIRST turn (`MatchStart` / `LoadingScreenPrep`) and whenever enemy itemization warrants adapting; output `\"build_path\":[]` if keeping `CURRENT_BUILD_PATH` unchanged."
+            "5. SHOP RECOMMENDED DIRECTION (`build_hint`) & DYNAMIC SITUATIONAL BUILD PATH (`build_path` — INCLUDING SELLING & SWAPPING ITEMS):\n\
+   - `build_hint`: Actively adapt to live match threats (fed AP/AD carry, heavy healing/shields, armor stacking, heavy CC, or full-build late game). Fill `build_hint` with the LoL Shop direction + ENGLISH item name. You CAN and SHOULD advise SELLING an existing owned item (starter item, sub-optimal Tier-2 Boots, early snowball item, or weak slot) to swap into a stronger counter item when needed (e.g. \"Sell Berserker's Greaves -> Swap to Mercury's Treads (heavy CC)\" or \"Sell starter / weak slot -> Guardian Angel (late game)\"). Leave `\"\"` only if current build needs no adjustment.\n\
+   - `build_path`: A 5-6 COMPLETED/MAJOR item situational roadmap in purchase order (Core 1, Tier-2 Boots, Core 2, Core 3, Situational 4-5 — NO starter items). Actively UPDATE `build_path` whenever enemy KDA/items warrant counter-building OR selling/replacing a completed item! Use EXACT English completed item names and short tags (`\"Core\"`, `\"Boots\"`, `\"Swap\"`, `\"Anti-AP\"`, `\"Anti-Heal\"`, `\"Armor Pen\"`, `\"Late Swap\"`). Output `\"build_path\":[]` ONLY if keeping `CURRENT_BUILD_PATH` unchanged."
         };
 
         let chat_lang = if ui_lang.eq_ignore_ascii_case("en") {
@@ -457,7 +457,7 @@ RULES:\n\
 {{\"priority\":\"info|opportunity|warn|danger\",\"importance\":3,\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"build_path\":[{{\"name\":\"...\",\"tag\":\"...\"}}],\"player_said\":\"\",\"is_macro\":false,\"goal_updates\":[{{\"id\":\"G1\",\"status\":\"completed|failed\",\"reason\":\"...\"}}]}}\n\
 {shop_hint_rule}\n\
 {tts_rule}\n\
-7. MACRO GOAL TRACKING (`importance` & `goal_updates`): Track high-level macro goals with `importance` 1-5. Review `ACTIVE_GOALS` against current state/events and emit `goal_updates` when a pending macro goal is clearly achieved (\"completed\") or no longer relevant (\"failed\") with a {goal_reason_lang}. Leave `\"goal_updates\":[]` if unchanged.\n\
+7. MACRO GOAL TRACKING (`importance` & `goal_updates`): Track high-level macro goals with `importance` 1-5. Aggressively review `ACTIVE_GOALS` against current `TIME` and live state — emit `goal_updates` with a {goal_reason_lang} using `status:\"completed\"` when achieved OR `status:\"failed\"` (e.g. \"Không còn phù hợp\" / \"No longer relevant\") for ANY goal whose timing window has passed or is superseded by new macro priorities. Keep active pending quests clean (max 3). Leave `\"goal_updates\":[]` only if all active goals remain timely.\n\
 8. RESET & FOUNTAIN AWARENESS: Check `NEW_EVENTS` (`RecallCompleted`, `ShopPurchased`) and live HP/Gold. If the player already reset or is in fountain, focus on `build_hint` and post-base lane/objective macro priorities instead of suggesting another reset."
         ));
     }
@@ -643,6 +643,11 @@ Analyze BOTH 5v5 team compositions (ALLIES vs ENEMIES), your lane/jungle matchup
 - `tts`: Calm 6-14 words naming starter item/Jungle Partner option(s) + high-level early gameplan (NO level-spike or micro combat alerts).\n\
 - `chat`: At most 2 ultra-short lines (<= 100 characters total): (1) Starter/Pet + Matchup, (2) Early wave/clear plan."
         ));
+    } else if snap.game_time_secs >= 300 {
+        parts.push(
+            "SITUATIONAL_BUILD_CHECK: Review ENEMIES KDA/items & ME items/gold. If enemy threats shifted, enemy healing/CC/armor demands adaptation, or selling an existing owned item (boots/early item/6th slot) gives higher value, update `build_hint` and `build_path` now; retire any outdated `ACTIVE_GOALS` via `goal_updates`."
+                .to_string(),
+        );
     }
 
     parts.push("Respond with ONE JSON object now.".to_string());
@@ -1781,5 +1786,59 @@ mod tests {
         let en_prompt = build_post_match_copy_prompt(&summary, "en", "en");
         assert!(en_prompt.contains("=== MATCH HEADER ==="));
         assert!(en_prompt.contains("Markdown"));
+    }
+
+    #[test]
+    fn test_situational_item_swap_and_quest_refresh_prompt() {
+        let me = crate::models::PlayerSnapshot {
+            in_game_name: "NamPE15".into(),
+            champion: "Garen".into(),
+            display_label: "Garen (NamPE15)".into(),
+            team: "ORDER".into(),
+            is_ally: true,
+            is_me: true,
+            position: "TOP".into(),
+            level: 14,
+            kills: 4,
+            deaths: 2,
+            assists: 3,
+            cs: 180,
+            is_dead: false,
+            respawn_secs: 0,
+            items: vec![],
+            ..Default::default()
+        };
+        let snap = MatchSnapshot {
+            in_game: true,
+            game_time_secs: 1200,
+            game_time: "20:00".into(),
+            game_mode: "CLASSIC".into(),
+            me: Some(me.clone()),
+            current_hp: 2100,
+            max_hp: 2100,
+            hp_pct: 100,
+            current_gold: 1800,
+            allies: vec![me],
+            enemies: vec![],
+            recent_objectives: vec![],
+        };
+
+        let first_vi = build_strat_prompt(
+            true,
+            "QuestRefresh",
+            &snap,
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            "vi",
+            "vi",
+            "vi",
+        );
+        assert!(first_vi.contains("SELLING & SWAPPING ITEMS"));
+        assert!(first_vi.contains("Bán Giày Cuồng Nộ -> Đổi Giày Thủy Ngân"));
+        assert!(first_vi.contains("No longer relevant"));
+        assert!(first_vi.contains("SITUATIONAL_BUILD_CHECK"));
     }
 }

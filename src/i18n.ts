@@ -41,6 +41,7 @@ export function getUiStrings(lang: string | undefined) {
         ],
     // StratFeed
     goalsTitle: en ? "Macro Hints & Goals" : "Gợi ý & Mục tiêu Macro",
+    refreshQuestsBtn: en ? "Refresh Quests" : "Làm mới Quest",
     filterAll: en ? "All" : "Tất cả",
     filterPending: en ? "Pending" : "Chưa làm",
     filterCompleted: en ? "Completed" : "Làm được",

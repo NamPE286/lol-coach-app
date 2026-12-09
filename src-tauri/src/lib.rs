@@ -280,6 +280,40 @@ async fn trigger_strat_now(state: State<'_, Arc<SharedCoachState>>) -> Result<bo
 }
 
 #[tauri::command]
+async fn refresh_quests(
+    app: AppHandle,
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<bool, String> {
+    let vi_tts = state.tts.is_vietnamese();
+    let snap_opt = state.snapshot.read().await.clone();
+    let game_secs = snap_opt.as_ref().map(|s| s.game_time_secs).unwrap_or(0);
+
+    let synced = {
+        let mut log = state.strats.write().await;
+        if coach::prune_expired_quests(&mut log, game_secs, vi_tts) {
+            Some(log.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(list) = synced {
+        let _ = app.emit("lol:strats_sync", list);
+    }
+
+    if snap_opt.as_ref().map(|s| s.in_game).unwrap_or(false) {
+        if let Some(ref tx) = *state.strat_tx.read().await {
+            let _ = tx.send(coach::StratSignal {
+                trigger: "QuestRefresh".to_string(),
+                events: vec![],
+                voice_audio_path: None,
+            });
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[tauri::command]
 async fn capture_ptt_key() -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(|| voice::capture_next_ptt_key_blocking(6000))
         .await
@@ -435,6 +469,7 @@ pub fn run() {
             set_overlay_locked,
             reset_overlay_position,
             trigger_strat_now,
+            refresh_quests,
             capture_ptt_key,
             test_tts,
             update_goal_status,

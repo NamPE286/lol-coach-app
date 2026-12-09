@@ -9,7 +9,7 @@ import {
   XCircle,
   Clock,
   Mic,
-  RotateCcw,
+  RefreshCw,
   Star,
 } from "lucide-react";
 import type { StratCall } from "../types";
@@ -20,10 +20,7 @@ interface StratFeedProps {
   strats: StratCall[];
   conversationId?: string | null;
   uiLanguage: string;
-  onUpdateGoalStatus?: (
-    id: string,
-    status: "pending" | "completed" | "failed"
-  ) => void;
+  onRefreshQuests?: () => void;
 }
 
 type GoalFilter = "all" | "pending" | "completed" | "failed";
@@ -38,7 +35,7 @@ export const StratFeed: React.FC<StratFeedProps> = ({
   strats,
   conversationId,
   uiLanguage,
-  onUpdateGoalStatus,
+  onRefreshQuests,
 }) => {
   const [filter, setFilter] = useState<GoalFilter>("all");
   const t = getUiStrings(uiLanguage);
@@ -159,14 +156,26 @@ export const StratFeed: React.FC<StratFeedProps> = ({
             ))}
           </div>
         </div>
-        {conversationId && (
-          <span
-            className="text-[10px] font-mono text-[#A09B8C] truncate max-w-[180px]"
-            title={conversationId}
-          >
-            conv: {conversationId.slice(0, 8)}...
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {onRefreshQuests && (
+            <button
+              type="button"
+              onClick={onRefreshQuests}
+              className="hex-btn flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#CDFAFA] cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3 text-[#0AC8B9]" />
+              {t.refreshQuestsBtn}
+            </button>
+          )}
+          {conversationId && (
+            <span
+              className="text-[10px] font-mono text-[#A09B8C] truncate max-w-[180px]"
+              title={conversationId}
+            >
+              conv: {conversationId.slice(0, 8)}...
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="space-y-2.5 overflow-y-auto pr-1 flex-1">
@@ -223,37 +232,9 @@ export const StratFeed: React.FC<StratFeedProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] text-[#A09B8C] font-mono mr-1">
+                    <span className="text-[10px] text-[#A09B8C] font-mono">
                       {s.trigger} · {s.latencyMs}ms
                     </span>
-                    {onUpdateGoalStatus && (
-                      <div className="flex items-center gap-1">
-                        {status !== "completed" && (
-                          <button
-                            onClick={() => onUpdateGoalStatus(s.id, "completed")}
-                            className="p-1 rounded-[2px] bg-[#0E3629] hover:bg-[#16523F] text-[#6EE7B7] border border-[#2ED88B]/50"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        {status !== "failed" && (
-                          <button
-                            onClick={() => onUpdateGoalStatus(s.id, "failed")}
-                            className="p-1 rounded-[2px] bg-[#3B1016] hover:bg-[#541720] text-[#FFD0D2] border border-[#D13639]/50"
-                          >
-                            <XCircle className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        {status !== "pending" && (
-                          <button
-                            onClick={() => onUpdateGoalStatus(s.id, "pending")}
-                            className="hex-btn p-1 text-[#A09B8C] hover:text-[#F0E6D2]"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    )}
                   </div>
                 </div>
 
