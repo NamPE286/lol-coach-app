@@ -400,6 +400,7 @@ pub fn build_strat_prompt(
     ui_lang: &str,
     game_lang: &str,
     tts_lang: &str,
+    grounded_db: Option<&str>,
 ) -> String {
     let mut parts = Vec::new();
     if is_first_turn {
@@ -648,6 +649,16 @@ Analyze BOTH 5v5 team compositions (ALLIES vs ENEMIES), your lane/jungle matchup
             "SITUATIONAL_BUILD_CHECK: Review ENEMIES KDA/items & ME items/gold. If enemy threats shifted, enemy healing/CC/armor demands adaptation, or selling an existing owned item (boots/early item/6th slot) gives higher value, update `build_hint` and `build_path` now; retire any outdated `ACTIVE_GOALS` via `goal_updates`."
                 .to_string(),
         );
+    }
+
+    if let Some(db_ctx) = grounded_db {
+        if !db_ctx.trim().is_empty() {
+            parts.push(format!(
+                "=== GROUNDED_GAME_DB (AUTHORITATIVE LIVE PATCH DATA — DO NOT HALLUCINATE) ===\n\
+Only cite champion Passive/Q/W/E/R abilities and recommend completed items from this live database:\n\
+{db_ctx}"
+            ));
+        }
     }
 
     parts.push("Respond with ONE JSON object now.".to_string());
@@ -1308,6 +1319,7 @@ pub fn build_champ_select_prompt(
     ui_lang: &str,
     game_lang: &str,
     tts_lang: &str,
+    grounded_db: Option<&str>,
 ) -> String {
     let allies_line = cs
         .allies
@@ -1350,13 +1362,18 @@ pub fn build_champ_select_prompt(
     let game_l = if game_lang.eq_ignore_ascii_case("vi") { "VIETNAMESE" } else { "ENGLISH" };
     let tts_l = if tts_lang.eq_ignore_ascii_case("en") { "ENGLISH" } else { "VIETNAMESE" };
 
+    let db_section = grounded_db
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("\n\n=== GROUNDED_GAME_DB (LIVE PATCH KITS — DO NOT HALLUCINATE) ===\n{s}"))
+        .unwrap_or_default();
+
     format!(
         "You are a Master/Challenger League of Legends Draft & Macro Coach analyzing LIVE Ban/Pick.\n\
 Frame every recommendation as options with clear trade-offs so the player decides freely.\n\
 PHASE: {} ({}s left) | MY_POSITION: {} | MY_TURN: {} | MY_PICK: {} | MY_HOVER: {}\n\
 ALLIES: {allies_line}\n\
 ENEMIES: {enemies_line}\n\
-ALLY_BANS: [{}] | ENEMY_BANS: [{}]\n\n\
+ALLY_BANS: [{}] | ENEMY_BANS: [{}]{db_section}\n\n\
 Provide concise draft options & macro trade-offs in {ui_l} (keep champion names standard LoL names / {game_l} terms):\n\
 1. `suggested_picks`: Top 3 distinct champion options for MY_POSITION (e.g., Counter / Synergy / Safe blind — explain each pick's trade-off and avoid banned/picked champs). If I already locked a champ (`MY_PICK` is set), suggest synergy options/comp roles or lane plan trade-offs instead.\n\
 2. `suggested_bans`: 2-3 candidate bans against our comp/lane with trade-offs if still in ban phase, else `[]`.\n\
@@ -1426,9 +1443,10 @@ pub async fn analyze_champ_select_stateless(
     ui_lang: &str,
     game_lang: &str,
     tts_lang: &str,
+    grounded_db: Option<&str>,
 ) -> Result<ChampSelectAdvice, String> {
     let started = Instant::now();
-    let prompt = build_champ_select_prompt(cs, ui_lang, game_lang, tts_lang);
+    let prompt = build_champ_select_prompt(cs, ui_lang, game_lang, tts_lang, grounded_db);
 
     let mut cmd = Command::new("agy");
     cmd.arg("-p")
@@ -1599,6 +1617,7 @@ mod tests {
             "vi",
             "vi",
             "vi",
+            None,
         );
         assert!(prompt.contains("MACRO COACH"));
         assert!(prompt.contains("NO gank alerts"));
@@ -1691,6 +1710,7 @@ mod tests {
             "vi",
             "vi",
             "vi",
+            None,
         );
         assert!(prompt_vi.contains("MANDATORY JUNGLE PARTNER"));
         assert!(prompt_vi.contains("Linh Hồn Phong Khuyển"));
@@ -1709,6 +1729,7 @@ mod tests {
             "en",
             "en",
             "en",
+            None,
         );
         assert!(prompt_en.contains("Gustwalker Hatchling"));
         assert!(prompt_en.contains("Scorchclaw Pup"));
@@ -1773,6 +1794,7 @@ mod tests {
             generated_at: "05:00:00".into(),
             match_result: Some("WIN".into()),
             eog_enriched: true,
+            ..Default::default()
         };
 
         let vi_prompt = build_post_match_copy_prompt(&summary, "vi", "vi");
@@ -1835,10 +1857,13 @@ mod tests {
             "vi",
             "vi",
             "vi",
+            Some("CHAMPION_KITS:\n- Garen [Fighter] | P: Bền Bỉ | Q: Đòn Quyết Định"),
         );
         assert!(first_vi.contains("SELLING & SWAPPING ITEMS"));
         assert!(first_vi.contains("Bán Giày Cuồng Nộ -> Đổi Giày Thủy Ngân"));
         assert!(first_vi.contains("No longer relevant"));
         assert!(first_vi.contains("SITUATIONAL_BUILD_CHECK"));
+        assert!(first_vi.contains("GROUNDED_GAME_DB"));
+        assert!(first_vi.contains("Đòn Quyết Định"));
     }
 }

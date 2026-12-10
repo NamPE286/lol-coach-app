@@ -1,3 +1,4 @@
+use crate::db::CoachDb;
 use crate::events::EventTracker;
 use crate::input::{now_epoch_ms, InputMonitor};
 use crate::lcu::{discover_lockfile, EogMatchData, LcuClient};
@@ -57,6 +58,7 @@ pub struct SharedCoachState {
     pub loading_prep_done: Arc<AtomicBool>,
     pub prepped_fountain_tts: RwLock<Option<String>>,
     pub last_game_id: Arc<AtomicU64>,
+    pub db: Arc<CoachDb>,
     pub cached_agy_models: RwLock<Vec<AgyModelOption>>,
     pub input_monitor: RwLock<Option<Arc<InputMonitor>>>,
     pub strat_tx: RwLock<Option<mpsc::UnboundedSender<StratSignal>>>,
@@ -65,7 +67,8 @@ pub struct SharedCoachState {
 
 impl SharedCoachState {
     pub fn new() -> Self {
-        let cfg = AppConfig::default();
+        let db = Arc::new(CoachDb::open_default());
+        let cfg = db.load_config().unwrap_or_default();
         let tts = TtsEngine::new(
             cfg.tts_enabled,
             cfg.tts_rate,
@@ -92,6 +95,7 @@ impl SharedCoachState {
             loading_prep_done: Arc::new(AtomicBool::new(false)),
             prepped_fountain_tts: RwLock::new(None),
             last_game_id: Arc::new(AtomicU64::new(0)),
+            db,
             cached_agy_models: RwLock::new(Vec::new()),
             input_monitor: RwLock::new(None),
             strat_tx: RwLock::new(None),
@@ -111,6 +115,8 @@ impl SharedCoachState {
             champ_select: self.champ_select.read().await.clone(),
             champ_select_advice: self.champ_select_advice.read().await.clone(),
             summary: self.summary.read().await.clone(),
+            game_db: self.db.get_game_db_status(),
+            match_history: self.db.list_matches(50).unwrap_or_default(),
         }
     }
 }
@@ -214,6 +220,8 @@ pub fn build_initial_match_summary(
     let duration_str = format!("{:02}:{:02}", duration_secs / 60, duration_secs % 60);
 
     MatchSummary {
+        id: Uuid::new_v4().to_string(),
+        played_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
         champion: me.map(|m| m.champion.clone()).unwrap_or_default(),
         in_game_name: me
             .map(|m| m.in_game_name.clone())
@@ -319,6 +327,10 @@ pub async fn run_post_match_insight_task(app: AppHandle, state: Arc<SharedCoachS
                 }
             };
             if let Some(s) = updated {
+                let _ = state.db.save_match(&s);
+                if let Ok(hist) = state.db.list_matches(50) {
+                    let _ = app.emit("lol:match_history", hist);
+                }
                 let _ = app.emit("lol:summary", s);
                 state.tts.speak_async(
                     if vi_tts {
@@ -342,6 +354,10 @@ pub async fn run_post_match_insight_task(app: AppHandle, state: Arc<SharedCoachS
                 }
             };
             if let Some(s) = updated {
+                let _ = state.db.save_match(&s);
+                if let Ok(hist) = state.db.list_matches(50) {
+                    let _ = app.emit("lol:match_history", hist);
+                }
                 let _ = app.emit("lol:summary", s);
             }
         }
@@ -859,12 +875,31 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                                 } else {
                                                     cfg_cs.game_language.clone()
                                                 };
+                                                let draft_champs: Vec<String> = cs
+                                                    .allies
+                                                    .iter()
+                                                    .chain(cs.enemies.iter())
+                                                    .flat_map(|s| [s.champion.clone(), s.hover.clone()])
+                                                    .filter(|n| !n.is_empty())
+                                                    .collect();
+                                                let grounded_cs = state_cs
+                                                    .db
+                                                    .build_match_grounded_context(
+                                                        &draft_champs,
+                                                        &effective_game_lang,
+                                                        cs.my_position.eq_ignore_ascii_case("JUNGLE"),
+                                                    );
                                                 if let Ok(adv) = analyze_champ_select_stateless(
                                                     &cfg_cs.champ_select_model,
                                                     &cs,
                                                     &cfg_cs.ui_language,
                                                     &effective_game_lang,
                                                     &cfg_cs.tts_language,
+                                                    if grounded_cs.is_empty() {
+                                                        None
+                                                    } else {
+                                                        Some(grounded_cs.as_str())
+                                                    },
                                                 )
                                                 .await
                                                 {
@@ -1361,6 +1396,10 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     insight_model,
                     eog_data,
                 );
+                let _ = state_strat.db.save_match(&initial_summary);
+                if let Ok(hist) = state_strat.db.list_matches(50) {
+                    let _ = app_strat.emit("lol:match_history", hist);
+                }
                 *state_strat.summary.write().await = Some(initial_summary.clone());
                 let _ = app_strat.emit("lol:summary", initial_summary);
                 state_strat.tts.speak_async(
@@ -1480,6 +1519,25 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             let current_build_path = state_strat.build_path.read().await.clone();
             let is_voice = sig.voice_audio_path.is_some();
             let is_match_start = sig.trigger.contains("MatchStart") || is_loading_prep;
+            let grounded_db = if is_first_turn || is_match_start {
+                let all_champs: Vec<String> = snap
+                    .allies
+                    .iter()
+                    .chain(snap.enemies.iter())
+                    .map(|p| p.champion.clone())
+                    .filter(|c| !c.is_empty())
+                    .collect();
+                let is_jungle = snap
+                    .me
+                    .as_ref()
+                    .map(|m| m.position.eq_ignore_ascii_case("JUNGLE"))
+                    .unwrap_or(false);
+                state_strat
+                    .db
+                    .build_match_grounded_context(&all_champs, &effective_game_lang, is_jungle)
+            } else {
+                String::new()
+            };
             let prompt_snap = snap.clone();
             let prompt = build_strat_prompt(
                 is_first_turn,
@@ -1493,6 +1551,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 &cfg.ui_language,
                 &effective_game_lang,
                 &cfg.tts_language,
+                if grounded_db.is_empty() {
+                    None
+                } else {
+                    Some(grounded_db.as_str())
+                },
             );
 
             {
@@ -1562,8 +1625,11 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     };
 
                     if !parsed.build_path.is_empty() {
-                        *state_strat.build_path.write().await = parsed.build_path.clone();
-                        let _ = app_strat.emit("lol:build_path", parsed.build_path.clone());
+                        let validated_bp = state_strat
+                            .db
+                            .validate_and_canonicalize_build_path(parsed.build_path.clone(), &effective_game_lang);
+                        *state_strat.build_path.write().await = validated_bp.clone();
+                        let _ = app_strat.emit("lol:build_path", validated_bp);
                     }
 
                     goal_seq += 1;

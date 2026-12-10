@@ -21,6 +21,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
+rusqlite = { version = "0.32", features = ["bundled"] }
 msedge-tts = "0.4.1"
 cpal = "0.15.3"
 rodio = { version = "0.20.1", default-features = false, features = ["symphonia-mp3"] }

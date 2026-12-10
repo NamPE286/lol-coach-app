@@ -1,4 +1,5 @@
 mod coach;
+mod db;
 mod events;
 mod input;
 mod lcu;
@@ -10,7 +11,7 @@ mod voice;
 mod window_tracker;
 
 use coach::{start_coaching, stop_coaching, SharedCoachState};
-use models::{AppConfig, UiBootstrapState};
+use models::{AppConfig, GameDbStatus, MatchHistoryEntry, MatchSummary, UiBootstrapState};
 use std::sync::{atomic::Ordering, Arc};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
@@ -42,6 +43,9 @@ async fn update_config(
     state: State<'_, Arc<SharedCoachState>>,
 ) -> Result<AppConfig, String> {
     state.tts.set_enabled(config.tts_enabled);
+    if !config.tts_enabled {
+        state.tts.stop_current();
+    }
     state.tts.set_rate(config.tts_rate);
     state.tts.set_provider(config.tts_provider.clone());
     state.tts.set_language(&config.tts_language);
@@ -114,6 +118,7 @@ async fn update_config(
             let _ = app.emit("lol:engine_status", st.clone());
         }
     }
+    let _ = state.db.save_config(&config);
     *state.config.write().await = config.clone();
     let _ = app.emit("lol:config_updated", config.clone());
     Ok(config)
@@ -424,6 +429,72 @@ async fn regenerate_match_insight(
     Ok(())
 }
 
+#[tauri::command]
+async fn list_match_history(
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<Vec<MatchHistoryEntry>, String> {
+    state.db.list_matches(50)
+}
+
+#[tauri::command]
+async fn get_match_history_detail(
+    app: AppHandle,
+    id: String,
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<MatchSummary, String> {
+    let summary = state
+        .db
+        .get_match(&id)?
+        .ok_or_else(|| "Match not found".to_string())?;
+    *state.summary.write().await = Some(summary.clone());
+    let _ = app.emit("lol:summary", summary.clone());
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn delete_match_history(
+    app: AppHandle,
+    id: String,
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<Vec<MatchHistoryEntry>, String> {
+    let _ = state.db.delete_match(&id)?;
+    let cleared_active = {
+        let mut guard = state.summary.write().await;
+        if guard.as_ref().map(|s| s.id == id).unwrap_or(false) {
+            *guard = None;
+            true
+        } else {
+            false
+        }
+    };
+    if cleared_active {
+        let _ = app.emit("lol:summary", Option::<MatchSummary>::None);
+    }
+    let list = state.db.list_matches(50)?;
+    let _ = app.emit("lol:match_history", list.clone());
+    Ok(list)
+}
+
+#[tauri::command]
+async fn get_game_db_status(
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<GameDbStatus, String> {
+    Ok(state.db.get_game_db_status())
+}
+
+#[tauri::command]
+async fn sync_game_db(
+    app: AppHandle,
+    force: Option<bool>,
+    state: State<'_, Arc<SharedCoachState>>,
+) -> Result<GameDbStatus, String> {
+    let _ = app.emit("lol:game_db_status", state.db.get_game_db_status());
+    let res = db::sync_game_db_from_ddragon(&state.db, force.unwrap_or(true)).await;
+    let status = state.db.get_game_db_status();
+    let _ = app.emit("lol:game_db_status", status.clone());
+    res.map(|_| status)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let shared = Arc::new(SharedCoachState::new());
@@ -437,12 +508,18 @@ pub fn run() {
             }
             // Auto-start coaching monitor & pre-fetch Antigravity models
             let app_handle = app.handle().clone();
+            let app_db = app.handle().clone();
             let st_clone = Arc::clone(&shared_startup);
             let st_models = Arc::clone(&shared_startup);
+            let st_db = Arc::clone(&shared_startup);
             tauri::async_runtime::spawn(async move {
                 if let Ok(models) = llm::fetch_agy_models().await {
                     *st_models.cached_agy_models.write().await = models;
                 }
+            });
+            tauri::async_runtime::spawn(async move {
+                let _ = db::sync_game_db_from_ddragon(&st_db.db, false).await;
+                let _ = app_db.emit("lol:game_db_status", st_db.db.get_game_db_status());
             });
             tauri::async_runtime::spawn(async move {
                 let _ = start_coaching(app_handle, st_clone).await;
@@ -475,6 +552,11 @@ pub fn run() {
             update_goal_status,
             get_post_match_prompt,
             regenerate_match_insight,
+            list_match_history,
+            get_match_history_detail,
+            delete_match_history,
+            get_game_db_status,
+            sync_game_db,
             list_agy_models,
         ])
         .run(tauri::generate_context!())

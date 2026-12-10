@@ -234,6 +234,8 @@ export interface PostMatchInsight {
 }
 
 export interface MatchSummary {
+  id?: string;
+  playedAt?: string;
   champion: string;
   inGameName: string;
   gameMode: string;
@@ -263,6 +265,33 @@ export interface MatchSummary {
   generatedAt: string;
   matchResult?: string | null;
   eogEnriched?: boolean;
+}
+
+export interface GameDbStatus {
+  version: string;
+  championsCount: number;
+  itemsCount: number;
+  syncedAt?: string | null;
+  dbPath: string;
+  syncing: boolean;
+}
+
+export interface MatchHistoryEntry {
+  id: string;
+  playedAt: string;
+  champion: string;
+  inGameName: string;
+  gameMode: string;
+  matchResult?: string | null;
+  kda: string;
+  cs: number;
+  csPerMin: number;
+  duration: string;
+  eogEnriched: boolean;
+  insightStatus: string;
+  insightModel: string;
+  insightGrade?: string | null;
+  insightHeadline?: string | null;
 }
 
 export interface LolWindowInfo {
@@ -299,4 +328,6 @@ export interface UiBootstrapState {
   champSelect?: ChampSelectSnapshot | null;
   champSelectAdvice?: ChampSelectAdvice | null;
   summary: MatchSummary | null;
+  gameDb?: GameDbStatus;
+  matchHistory?: MatchHistoryEntry[];
 }

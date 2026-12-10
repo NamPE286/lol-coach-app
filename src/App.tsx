@@ -9,6 +9,7 @@ import { StratFeed } from "./components/StratFeed";
 import { TeamPanel } from "./components/TeamPanel";
 import { EventTimeline } from "./components/EventTimeline";
 import { MatchOverview } from "./components/MatchOverview";
+import { MatchHistorySidebar } from "./components/MatchHistorySidebar";
 import { SettingsModal } from "./components/SettingsModal";
 import { getUiStrings } from "./i18n";
 import type {
@@ -17,6 +18,8 @@ import type {
   ChampSelectAdvice,
   ChampSelectSnapshot,
   EngineStatus,
+  GameDbStatus,
+  MatchHistoryEntry,
   MatchSnapshot,
   MatchSummary,
   StratCall,
@@ -64,6 +67,8 @@ export function App() {
   const [champSelect, setChampSelect] = useState<ChampSelectSnapshot | null>(null);
   const [champSelectAdvice, setChampSelectAdvice] = useState<ChampSelectAdvice | null>(null);
   const [summary, setSummary] = useState<MatchSummary | null>(null);
+  const [matchHistory, setMatchHistory] = useState<MatchHistoryEntry[]>([]);
+  const [gameDb, setGameDb] = useState<GameDbStatus | undefined>(undefined);
   const [activeTab, setActiveTab] = useState<AppTab>("strat");
   const [showSettings, setShowSettings] = useState(false);
 
@@ -82,6 +87,8 @@ export function App() {
         setChampSelect(boot.champSelect ?? null);
         setChampSelectAdvice(boot.champSelectAdvice ?? null);
         setSummary(boot.summary);
+        setMatchHistory(boot.matchHistory || []);
+        setGameDb(boot.gameDb);
       })
       .catch(() => {});
 
@@ -123,9 +130,17 @@ export function App() {
     listen<ChampSelectAdvice | null>("lol:champ_select_advice", (e) => {
       setChampSelectAdvice(e.payload ?? null);
     }).then((u) => unlisteners.push(u));
-    listen<MatchSummary>("lol:summary", (e) => {
-      setSummary(e.payload);
-      setActiveTab("summary");
+    listen<MatchSummary | null>("lol:summary", (e) => {
+      setSummary(e.payload ?? null);
+      if (e.payload) {
+        setActiveTab("summary");
+      }
+    }).then((u) => unlisteners.push(u));
+    listen<MatchHistoryEntry[]>("lol:match_history", (e) => {
+      setMatchHistory(e.payload || []);
+    }).then((u) => unlisteners.push(u));
+    listen<GameDbStatus>("lol:game_db_status", (e) => {
+      setGameDb(e.payload);
     }).then((u) => unlisteners.push(u));
 
     return () => {
@@ -175,6 +190,33 @@ export function App() {
     await invoke("test_tts", { text: sample });
   };
 
+  const handleToggleTts = async () => {
+    const nextCfg = { ...config, ttsEnabled: !config.ttsEnabled };
+    const saved = await invoke<AppConfig>("update_config", { config: nextCfg });
+    setConfig(saved);
+  };
+
+  const handleSelectHistoryMatch = async (id: string) => {
+    const detail = await invoke<MatchSummary>("get_match_history_detail", {
+      id,
+    });
+    setSummary(detail);
+    setActiveTab("summary");
+  };
+
+  const handleDeleteHistoryMatch = async (id: string) => {
+    const nextList = await invoke<MatchHistoryEntry[]>(
+      "delete_match_history",
+      { id }
+    );
+    setMatchHistory(nextList);
+  };
+
+  const handleSyncGameDb = async () => {
+    const nextDb = await invoke<GameDbStatus>("sync_game_db", { force: true });
+    setGameDb(nextDb);
+  };
+
   const handleRefreshQuests = async () => {
     await invoke("refresh_quests");
   };
@@ -203,6 +245,7 @@ export function App() {
         gameMode={snapshot?.gameMode}
         overlayVisible={status.overlayVisible}
         overlayLocked={status.overlayLocked}
+        ttsEnabled={config.ttsEnabled}
         ttsProvider={config.ttsProvider}
         ttsLanguage={config.ttsLanguage}
         uiLanguage={config.uiLanguage}
@@ -213,6 +256,7 @@ export function App() {
         onTriggerStrat={handleTriggerStrat}
         onToggleOverlayVisible={handleToggleOverlayVisible}
         onToggleOverlayLocked={handleToggleOverlayLocked}
+        onToggleTts={handleToggleTts}
         onChangeTtsProvider={handleChangeTtsProvider}
         onTestTts={handleTestTts}
         onOpenSettings={() => setShowSettings(true)}
@@ -259,6 +303,10 @@ export function App() {
             <Loader2 className="w-3.5 h-3.5 text-[#0AC8B9] animate-spin" />
           ) : summary?.insightStatus === "ready" ? (
             <span className="w-2 h-2 rounded-full bg-[#0AC8B9] shadow-[0_0_6px_#0AC8B9]" />
+          ) : matchHistory.length > 0 ? (
+            <span className="px-1.5 py-0.2 rounded-[2px] bg-[#010A13] border border-[#785A28]/70 text-[#C8AA6E] font-mono text-[10px]">
+              {matchHistory.length}
+            </span>
           ) : null}
         </button>
       </nav>
@@ -323,26 +371,35 @@ export function App() {
       )}
 
       {activeTab === "summary" && (
-        <main className="flex-1 min-h-0 p-3 overflow-y-auto">
-          {summary ? (
-            <MatchOverview
-              summary={summary}
-              uiLanguage={config.uiLanguage}
-              onRegenerate={handleRegenerateInsight}
-            />
-          ) : (
-            <div className="h-full flex flex-col items-center justify-center text-center px-4">
-              <div className="hex-panel-gold px-8 py-6 max-w-md">
-                <Trophy className="w-8 h-8 text-[#C89B3C] mx-auto mb-2" />
-                <p className="font-lol-display text-sm font-bold uppercase tracking-wider text-[#F0E6D2]">
-                  {t.waitingEndTitle}
-                </p>
-                <p className="text-xs text-[#A09B8C] mt-1">
-                  {t.waitingEndDesc}
-                </p>
+        <main className="flex-1 min-h-0 p-3 flex flex-col lg:flex-row gap-3 overflow-hidden">
+          <MatchHistorySidebar
+            entries={matchHistory}
+            activeId={summary?.id}
+            uiLanguage={config.uiLanguage}
+            onSelect={handleSelectHistoryMatch}
+            onDelete={handleDeleteHistoryMatch}
+          />
+          <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
+            {summary ? (
+              <MatchOverview
+                summary={summary}
+                uiLanguage={config.uiLanguage}
+                onRegenerate={handleRegenerateInsight}
+              />
+            ) : (
+              <div className="h-full flex flex-col items-center justify-center text-center px-4">
+                <div className="hex-panel-gold px-8 py-6 max-w-md">
+                  <Trophy className="w-8 h-8 text-[#C89B3C] mx-auto mb-2" />
+                  <p className="font-lol-display text-sm font-bold uppercase tracking-wider text-[#F0E6D2]">
+                    {t.waitingEndTitle}
+                  </p>
+                  <p className="text-xs text-[#A09B8C] mt-1">
+                    {matchHistory.length > 0 ? t.selectMatchHint : t.waitingEndDesc}
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </main>
       )}
 
@@ -354,6 +411,8 @@ export function App() {
         <SettingsModal
           config={config}
           detectedGameLanguage={status.detectedGameLanguage}
+          gameDb={gameDb}
+          onSyncGameDb={handleSyncGameDb}
           onSave={handleSaveConfig}
           onClose={() => setShowSettings(false)}
         />

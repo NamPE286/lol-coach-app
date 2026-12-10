@@ -5,6 +5,7 @@ import {
   Pause,
   Settings,
   Volume2,
+  VolumeX,
   Zap,
   Layers,
   Lock,
@@ -20,6 +21,7 @@ interface TopBarProps {
   gameMode?: string;
   overlayVisible: boolean;
   overlayLocked: boolean;
+  ttsEnabled: boolean;
   ttsProvider: string;
   ttsLanguage: string;
   uiLanguage: string;
@@ -30,6 +32,7 @@ interface TopBarProps {
   onTriggerStrat: () => void;
   onToggleOverlayVisible: () => void;
   onToggleOverlayLocked: () => void;
+  onToggleTts: () => void;
   onChangeTtsProvider: (provider: string) => void;
   onTestTts: () => void;
   onOpenSettings: () => void;
@@ -41,6 +44,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   gameMode,
   overlayVisible,
   overlayLocked,
+  ttsEnabled,
   ttsProvider,
   ttsLanguage,
   uiLanguage,
@@ -51,6 +55,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTriggerStrat,
   onToggleOverlayVisible,
   onToggleOverlayLocked,
+  onToggleTts,
   onChangeTtsProvider,
   onTestTts,
   onOpenSettings,
@@ -249,10 +254,32 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </button>
 
+        <button
+          onClick={onToggleTts}
+          title={t.toggleTtsTooltip}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
+            ttsEnabled
+              ? "bg-[#07262B] hover:bg-[#0B3B42] border-[#0AC8B9]/70 text-[#CDFAFA]"
+              : "bg-[#3B1016]/85 hover:bg-[#541720] border-[#D13639]/80 text-[#FFD0D2]"
+          }`}
+        >
+          {ttsEnabled ? (
+            <Volume2 className="w-3.5 h-3.5 text-[#0AC8B9]" />
+          ) : (
+            <VolumeX className="w-3.5 h-3.5 text-[#FF5E62]" />
+          )}
+          <span className="hidden sm:inline">
+            {ttsEnabled ? t.ttsOn : t.ttsOff}
+          </span>
+        </button>
+
         <select
           value={ttsProvider}
           onChange={(e) => onChangeTtsProvider(e.target.value)}
-          className="hex-select px-2 py-1.5 text-xs font-medium cursor-pointer"
+          disabled={!ttsEnabled}
+          className={`hex-select px-2 py-1.5 text-xs font-medium cursor-pointer ${
+            !ttsEnabled ? "opacity-45" : ""
+          }`}
         >
           {dropdownVoices.map((v) => (
             <option key={v.id} value={v.id}>
@@ -263,9 +290,12 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           onClick={onTestTts}
-          className="hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
+          disabled={!ttsEnabled}
+          className={`hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium ${
+            !ttsEnabled ? "opacity-45 cursor-not-allowed" : "cursor-pointer"
+          }`}
         >
-          <Volume2 className="w-3.5 h-3.5 text-[#0AC8B9]" /> TTS
+          <Volume2 className="w-3.5 h-3.5 text-[#0AC8B9]" /> Test
         </button>
 
         <button

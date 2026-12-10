@@ -194,6 +194,25 @@ export function getUiStrings(lang: string | undefined) {
     analyzingDraft: en
       ? "Analyzing draft picks, bans & swap options..."
       : "Đang phân tích đội hình cấm chọn & gợi ý đổi lane/tướng...",
+    ttsOn: en ? "TTS ON" : "TTS BẬT",
+    ttsOff: en ? "TTS OFF" : "TẮT TTS",
+    toggleTtsTooltip: en
+      ? "Quickly mute or unmute coach voice (TTS)"
+      : "Bật / tắt nhanh giọng đọc coach (TTS)",
+    matchHistoryTitle: en ? "Match History (SQLite)" : "Lịch sử trận đấu (SQLite)",
+    matchesCount: en ? "matches" : "trận",
+    noSavedMatches: en
+      ? "No matches saved yet. Completed matches and AI insights are stored automatically in SQLite."
+      : "Chưa có trận nào được lưu. Kết thúc trận sẽ tự lưu đầy đủ thông số & AI Insight vào SQLite.",
+    deleteMatchTooltip: en ? "Delete match" : "Xóa trận này",
+    selectMatchHint: en
+      ? "Select a match from History on the left or finish a game to view full 10-player stats and AI Review."
+      : "Chọn 1 trận ở cột Lịch sử bên trái hoặc hoàn thành trận mới để xem thông số 10 người & AI Review.",
+    gameDbTitle: en ? "LoL Game Knowledge DB (SQLite)" : "Cơ sở dữ liệu LoL (SQLite)",
+    syncGameDbBtn: en ? "Sync Patch DB" : "Đồng bộ DB",
+    syncingDb: en ? "Syncing..." : "Đang đồng bộ...",
+    champsShort: en ? "champs" : "tướng",
+    itemsShort: en ? "items" : "trang bị",
     cancel: en ? "Cancel" : "Hủy",
     save: en ? "Save Settings" : "Lưu cài đặt",
     riotDisclaimer:

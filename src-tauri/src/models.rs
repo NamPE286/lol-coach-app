@@ -387,6 +387,10 @@ pub struct PostMatchInsight {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchSummary {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub played_at: String,
     pub champion: String,
     pub in_game_name: String,
     pub game_mode: String,
@@ -556,4 +560,39 @@ pub struct UiBootstrapState {
     #[serde(default)]
     pub champ_select_advice: Option<ChampSelectAdvice>,
     pub summary: Option<MatchSummary>,
+    #[serde(default)]
+    pub game_db: GameDbStatus,
+    #[serde(default)]
+    pub match_history: Vec<MatchHistoryEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GameDbStatus {
+    pub version: String,
+    pub champions_count: usize,
+    pub items_count: usize,
+    pub synced_at: Option<String>,
+    pub db_path: String,
+    pub syncing: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchHistoryEntry {
+    pub id: String,
+    pub played_at: String,
+    pub champion: String,
+    pub in_game_name: String,
+    pub game_mode: String,
+    pub match_result: Option<String>,
+    pub kda: String,
+    pub cs: u32,
+    pub cs_per_min: f64,
+    pub duration: String,
+    pub eog_enriched: bool,
+    pub insight_status: String,
+    pub insight_model: String,
+    pub insight_grade: Option<String>,
+    pub insight_headline: Option<String>,
 }

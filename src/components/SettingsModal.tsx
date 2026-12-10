@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Cpu, Globe, Keyboard, Mic, RefreshCw, Save, X } from "lucide-react";
-import { TTS_VOICE_OPTIONS, type AgyModelOption, type AppConfig } from "../types";
+import { Cpu, Database, Globe, Keyboard, Mic, RefreshCw, Save, X } from "lucide-react";
+import { TTS_VOICE_OPTIONS, type AgyModelOption, type AppConfig, type GameDbStatus } from "../types";
 import { getUiStrings } from "../i18n";
 
 const PTT_PRESETS: Array<{ id: string; label: string }> = [
@@ -34,6 +34,8 @@ function formatPttKey(key: string): string {
 interface SettingsModalProps {
   config: AppConfig;
   detectedGameLanguage?: string;
+  gameDb?: GameDbStatus;
+  onSyncGameDb?: () => Promise<void>;
   onSave: (cfg: AppConfig) => void;
   onClose: () => void;
 }
@@ -64,9 +66,12 @@ const FALLBACK_AGY_MODELS: AgyModelOption[] = [
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   config,
   detectedGameLanguage = "en",
+  gameDb,
+  onSyncGameDb,
   onSave,
   onClose,
 }) => {
+  const [syncingDb, setSyncingDb] = useState(false);
   const [form, setForm] = useState<AppConfig>({
     ...config,
     champSelectModel: config.champSelectModel || "gemini-4-hydrogen-low",
@@ -487,6 +492,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
               {t.enableOverlayPeek}
             </label>
+          </div>
+
+          <div className="rounded-[2px] bg-[#061020] border border-[#0AC8B9]/40 p-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-lol-display text-xs font-bold uppercase tracking-wider text-[#CDFAFA] flex items-center gap-1.5">
+                <Database className="w-3.5 h-3.5 text-[#0AC8B9]" />
+                {t.gameDbTitle}
+              </div>
+              <p className="text-[10px] font-mono text-[#A09B8C] mt-0.5">
+                {gameDb?.version
+                  ? `Patch ${gameDb.version} · ${gameDb.championsCount} ${t.champsShort} · ${gameDb.itemsCount} ${t.itemsShort}`
+                  : "Not synced yet"}
+              </p>
+            </div>
+            {onSyncGameDb && (
+              <button
+                type="button"
+                disabled={syncingDb || gameDb?.syncing}
+                onClick={async () => {
+                  setSyncingDb(true);
+                  try {
+                    await onSyncGameDb();
+                  } finally {
+                    setSyncingDb(false);
+                  }
+                }}
+                className="hex-btn flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-semibold uppercase text-[#CDFAFA] cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 text-[#0AC8B9] ${
+                    syncingDb || gameDb?.syncing ? "animate-spin" : ""
+                  }`}
+                />
+                {syncingDb || gameDb?.syncing ? t.syncingDb : t.syncGameDbBtn}
+              </button>
+            )}
           </div>
 
           <p className="pt-2 border-t border-[#463714]/60 text-[10px] text-[#A09B8C] leading-relaxed">
