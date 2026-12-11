@@ -66,6 +66,7 @@ export interface AppConfig {
   champSelectModel: string;
   insightModel: string;
   periodicStratSecs: number;
+  coachEnabled: boolean;
   ttsEnabled: boolean;
   overlayEnabled: boolean;
   ttsRate: number;

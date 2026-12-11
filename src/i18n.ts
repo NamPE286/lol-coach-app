@@ -174,6 +174,17 @@ export function getUiStrings(lang: string | undefined) {
       ? "Macro Hint Interval (s)"
       : "Chu kỳ gợi ý Macro (s)",
     enableTts: en ? "Enable TTS (No Beeps)" : "Bật TTS (Không Bíp)",
+    coachModeOn: en ? "Coach ON" : "Coach BẬT",
+    trackerOnlyMode: en ? "Tracker Only" : "Chỉ Tracker",
+    toggleCoachTooltip: en
+      ? "Toggle AI coaching in-game (off = Tracker-Only: records live game, 10-player stats & SQLite history with zero LLM/TTS/overlay)"
+      : "Bật / tắt AI Coach trong trận (tắt = Chỉ Tracker: vẫn ghi dữ liệu trận, đủ 10 người sau trận & lưu SQLite nhưng tắt LLM/TTS/overlay)",
+    enableCoachInGame: en
+      ? "In-Game AI Coach (off = Tracker-Only mode)"
+      : "Bật AI Coach trong trận (tắt = Chế độ Chỉ Tracker)",
+    trackerOnlyBanner: en
+      ? "Tracker-Only Mode active: in-game AI coach, voice & overlay are paused. Live scoreboard/events, full 10-player LCU post-game stats, SQLite history & manual AI review remain active."
+      : "Đang bật chế độ Chỉ Tracker: AI coach, giọng đọc & overlay trong trận đã tắt. Vẫn tự động ghi diễn biến trận, đủ 10 người sau trận, lưu SQLite & hỗ trợ AI Review / Copy Prompt.",
     enableOverlay: en ? "In-Game Overlay" : "Overlay trong game",
     enableOverlayPeek: en
       ? "Auto-peek overlay on new macro hint (off = TAB only)"

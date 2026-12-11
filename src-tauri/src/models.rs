@@ -10,6 +10,8 @@ pub struct AppConfig {
     #[serde(default = "default_insight_model")]
     pub insight_model: String,
     pub periodic_strat_secs: u64,
+    #[serde(default = "default_coach_enabled")]
+    pub coach_enabled: bool,
     pub tts_enabled: bool,
     pub overlay_enabled: bool,
     pub tts_rate: i32,
@@ -49,6 +51,10 @@ fn default_voice_enabled() -> bool {
     true
 }
 
+fn default_coach_enabled() -> bool {
+    true
+}
+
 fn default_voice_ptt_key() -> String {
     "mouse3".to_string()
 }
@@ -81,6 +87,7 @@ impl Default for AppConfig {
             champ_select_model: default_champ_select_model(),
             insight_model: default_insight_model(),
             periodic_strat_secs: 45,
+            coach_enabled: default_coach_enabled(),
             tts_enabled: true,
             overlay_enabled: true,
             tts_rate: 2,

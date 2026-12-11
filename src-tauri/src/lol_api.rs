@@ -155,6 +155,7 @@ pub fn normalize_snapshot(raw: &AllGameData, preferred_ign: &str) -> Option<Matc
                 e.event_name.as_str(),
                 "DragonKill"
                     | "BaronKill"
+                    | "AtakhanKill"
                     | "HeraldKill"
                     | "HordeKill"
                     | "TurretKilled"

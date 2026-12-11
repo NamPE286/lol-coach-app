@@ -4,6 +4,10 @@ use uuid::Uuid;
 
 pub struct EventTracker {
     seen_event_ids: HashSet<u64>,
+    fired_macro_windows: HashSet<String>,
+    last_dragon_kill_secs: Option<u64>,
+    dragon_kill_count: u32,
+    last_baron_kill_secs: Option<u64>,
     last_gold_warn_at: i64,
     last_recall_heal_at: i64,
     last_shop_buy_at: i64,
@@ -19,10 +23,21 @@ impl EventTracker {
     pub fn new() -> Self {
         Self {
             seen_event_ids: HashSet::new(),
+            fired_macro_windows: HashSet::new(),
+            last_dragon_kill_secs: None,
+            dragon_kill_count: 0,
+            last_baron_kill_secs: None,
             last_gold_warn_at: -999,
             last_recall_heal_at: -999,
             last_shop_buy_at: -999,
         }
+    }
+
+    fn parse_mmss_secs(mmss: &str) -> u64 {
+        let mut parts = mmss.split(':');
+        let m = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let s = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        m * 60 + s
     }
 
     pub fn reset(&mut self) {
@@ -167,11 +182,33 @@ impl EventTracker {
 
         // 5. Official map objective events from Live Client API
         for obj in &curr.recent_objectives {
+            if obj.event_name == "DragonKill" {
+                let ks = Self::parse_mmss_secs(&obj.game_time);
+                if self.seen_event_ids.insert(obj.event_id) {
+                    self.dragon_kill_count += 1;
+                    self.last_dragon_kill_secs = Some(ks);
+                    if prev.is_some() {
+                        out.push(Self::mk_event(
+                            &obj.game_time,
+                            &obj.event_name,
+                            if obj.detail.contains("Elder") { "danger" } else { "warn" },
+                            format!("{} ({})", obj.event_name, obj.detail),
+                            true,
+                        ));
+                    }
+                    continue;
+                }
+            }
+            if obj.event_name == "BaronKill" {
+                let ks = Self::parse_mmss_secs(&obj.game_time);
+                self.last_baron_kill_secs = Some(ks);
+            }
             if self.seen_event_ids.insert(obj.event_id) && prev.is_some() {
                 let is_major_map_obj = matches!(
                     obj.event_name.as_str(),
                     "DragonKill"
                         | "BaronKill"
+                        | "AtakhanKill"
                         | "HeraldKill"
                         | "HordeKill"
                         | "TurretKilled"
@@ -192,6 +229,119 @@ impl EventTracker {
                     format!("{} ({})", obj.event_name, obj.detail),
                     is_major_map_obj,
                 ));
+            }
+        }
+
+        // 6. Proactive Summoner's Rift objective macro setup windows (Dragon, Voidgrubs, Plates, Herald, Atakhan, Baron)
+        if prev.is_some() && !curr.game_mode.eq_ignore_ascii_case("ARAM") {
+            let gsecs = curr.game_time_secs;
+            let has_obj = |name: &str| {
+                curr.recent_objectives
+                    .iter()
+                    .any(|o| o.event_name == name)
+            };
+
+            let fixed_windows: &[(&str, bool, u64, u64, &str)] = &[
+                (
+                    "dragon_1",
+                    self.dragon_kill_count == 0,
+                    250,
+                    275,
+                    "Dragon #1 macro setup (~05:00) — wave priority, reset timing & river vision",
+                ),
+                (
+                    "grubs_1",
+                    !has_obj("HordeKill"),
+                    430,
+                    455,
+                    "Voidgrubs (Sâu Hư Không) macro setup (~08:00) — top/mid priority vs cross-map bot option",
+                ),
+                (
+                    "plates_14",
+                    true,
+                    795,
+                    820,
+                    "Turret plates fall at 14:00 & Rift Herald approaches — tempo & reset planning",
+                ),
+                (
+                    "herald_1",
+                    !has_obj("HeraldKill"),
+                    850,
+                    875,
+                    "Rift Herald (Sứ Giả) macro setup (~15:00) — mid/top wave push & river control",
+                ),
+                (
+                    "atakhan_1",
+                    !has_obj("AtakhanKill"),
+                    1150,
+                    1175,
+                    "Atakhan macro setup (~20:00) — side waves, reset timing & setup options",
+                ),
+                (
+                    "baron_1",
+                    !has_obj("BaronKill"),
+                    1450,
+                    1475,
+                    "Baron Nashor macro setup (~25:00) — mid priority, vision control & cross-map plan",
+                ),
+            ];
+
+            for &(key, cond, lo, hi, summary) in fixed_windows {
+                if cond
+                    && gsecs >= lo
+                    && gsecs <= hi
+                    && self.fired_macro_windows.insert(key.to_string())
+                {
+                    out.push(Self::mk_event(
+                        t,
+                        "ObjectiveMacroWindow",
+                        "opportunity",
+                        summary.to_string(),
+                        true,
+                    ));
+                }
+            }
+
+            if let Some(k) = self.last_dragon_kill_secs {
+                let respawn: u64 = if self.dragon_kill_count >= 4 { 360 } else { 300 };
+                let lo = k + respawn.saturating_sub(55);
+                let hi = k + respawn.saturating_sub(10);
+                let key = format!("dragon_respawn_{k}");
+                if gsecs >= lo && gsecs <= hi && self.fired_macro_windows.insert(key) {
+                    let label = if self.dragon_kill_count >= 4 {
+                        "Elder Dragon"
+                    } else {
+                        "Next Dragon"
+                    };
+                    out.push(Self::mk_event(
+                        t,
+                        "ObjectiveMacroWindow",
+                        if self.dragon_kill_count >= 4 {
+                            "danger"
+                        } else {
+                            "opportunity"
+                        },
+                        format!(
+                            "{label} macro setup window — reset ~45s early, clear river & push mid/bot"
+                        ),
+                        true,
+                    ));
+                }
+            }
+
+            if let Some(k) = self.last_baron_kill_secs {
+                let lo = k + 305;
+                let hi = k + 350;
+                let key = format!("baron_respawn_{k}");
+                if gsecs >= lo && gsecs <= hi && self.fired_macro_windows.insert(key) {
+                    out.push(Self::mk_event(
+                        t,
+                        "ObjectiveMacroWindow",
+                        "danger",
+                        "Baron Nashor respawn macro window — reset, set top/mid waves & vision control".to_string(),
+                        true,
+                    ));
+                }
             }
         }
 
@@ -329,5 +479,43 @@ mod tests {
         assert!(!rec.urgent_llm);
         let shop = events.iter().find(|e| e.kind == "ShopPurchased").expect("ShopPurchased");
         assert!(!shop.urgent_llm);
+    }
+
+    #[test]
+    fn test_objective_macro_windows_dragon_grubs_baron() {
+        let mut tracker = EventTracker::new();
+        let s0 = base_snap(240, 90, 800, 4, false);
+        let _ = tracker.diff(None, &s0);
+
+        // Dragon #1 setup (~04:20)
+        let s1 = base_snap(260, 90, 900, 5, false);
+        let e1 = tracker.diff(Some(&s0), &s1);
+        assert!(e1.iter().any(|e| e.kind == "ObjectiveMacroWindow" && e.urgent_llm && e.summary.contains("Dragon #1")));
+
+        // Voidgrubs setup (~07:20)
+        let s2 = base_snap(440, 90, 1100, 7, false);
+        let e2 = tracker.diff(Some(&s1), &s2);
+        assert!(e2.iter().any(|e| e.kind == "ObjectiveMacroWindow" && e.summary.contains("Voidgrubs")));
+
+        // Dragon killed at 05:30 -> respawn macro setup around 09:40..10:20 (580s)
+        let mut s_dk = base_snap(332, 90, 1100, 6, false);
+        s_dk.recent_objectives.push(ObjectiveSummary {
+            event_id: 99,
+            game_time: "05:30".into(),
+            event_name: "DragonKill".into(),
+            detail: "InfernalNamPE15".into(),
+        });
+        let _ = tracker.diff(Some(&s2), &s_dk);
+
+        let mut s3 = base_snap(590, 90, 1400, 9, false);
+        s3.recent_objectives = s_dk.recent_objectives.clone();
+        let e3 = tracker.diff(Some(&s_dk), &s3);
+        assert!(e3.iter().any(|e| e.kind == "ObjectiveMacroWindow" && e.summary.contains("Next Dragon")));
+
+        // Baron #1 setup (~24:20)
+        let mut s4 = base_snap(1460, 90, 2000, 15, false);
+        s4.recent_objectives = s_dk.recent_objectives.clone();
+        let e4 = tracker.diff(Some(&s3), &s4);
+        assert!(e4.iter().any(|e| e.kind == "ObjectiveMacroWindow" && e.summary.contains("Baron Nashor")));
     }
 }

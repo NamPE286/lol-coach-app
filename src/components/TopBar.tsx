@@ -1,6 +1,8 @@
 import React from "react";
 import {
   Activity,
+  Brain,
+  Eye,
   Play,
   Pause,
   Settings,
@@ -21,6 +23,7 @@ interface TopBarProps {
   gameMode?: string;
   overlayVisible: boolean;
   overlayLocked: boolean;
+  coachEnabled: boolean;
   ttsEnabled: boolean;
   ttsProvider: string;
   ttsLanguage: string;
@@ -30,6 +33,7 @@ interface TopBarProps {
   onStart: () => void;
   onStop: () => void;
   onTriggerStrat: () => void;
+  onToggleCoach: () => void;
   onToggleOverlayVisible: () => void;
   onToggleOverlayLocked: () => void;
   onToggleTts: () => void;
@@ -44,6 +48,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   gameMode,
   overlayVisible,
   overlayLocked,
+  coachEnabled,
   ttsEnabled,
   ttsProvider,
   ttsLanguage,
@@ -53,6 +58,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onStart,
   onStop,
   onTriggerStrat,
+  onToggleCoach,
   onToggleOverlayVisible,
   onToggleOverlayLocked,
   onToggleTts,
@@ -209,9 +215,28 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
 
         <button
+          onClick={onToggleCoach}
+          title={t.toggleCoachTooltip}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
+            coachEnabled
+              ? "bg-[#1E1708] hover:bg-[#2B220D] border-[#C89B3C]/80 text-[#F0E6D2]"
+              : "bg-[#091428] hover:bg-[#10203E] border-[#785A28] text-[#A09B8C]"
+          }`}
+        >
+          {coachEnabled ? (
+            <Brain className="w-3.5 h-3.5 text-[#C89B3C]" />
+          ) : (
+            <Eye className="w-3.5 h-3.5 text-[#0AC8B9]" />
+          )}
+          <span>{coachEnabled ? t.coachModeOn : t.trackerOnlyMode}</span>
+        </button>
+
+        <button
           onClick={onTriggerStrat}
-          disabled={!status.running}
-          className="hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
+          disabled={!status.running || !coachEnabled}
+          className={`hex-btn flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium ${
+            !status.running || !coachEnabled ? "opacity-45 cursor-not-allowed" : "cursor-pointer"
+          }`}
         >
           <Zap className="w-3.5 h-3.5 text-[#0AC8B9]" /> {t.stratNow}
         </button>

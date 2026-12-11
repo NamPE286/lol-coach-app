@@ -43,7 +43,7 @@ async fn update_config(
     state: State<'_, Arc<SharedCoachState>>,
 ) -> Result<AppConfig, String> {
     state.tts.set_enabled(config.tts_enabled);
-    if !config.tts_enabled {
+    if !config.tts_enabled || !config.coach_enabled {
         state.tts.stop_current();
     }
     state.tts.set_rate(config.tts_rate);
@@ -52,10 +52,10 @@ async fn update_config(
     if let Some(ref im) = *state.input_monitor.read().await {
         im.set_voice_config(config.voice_enabled, &config.voice_ptt_key);
     }
-    if !config.overlay_peek_on_new_quest {
+    if !config.overlay_peek_on_new_quest || !config.coach_enabled {
         state.overlay_peek_until_ms.store(0, Ordering::Relaxed);
     }
-    if !config.overlay_enabled {
+    if !config.overlay_enabled || !config.coach_enabled {
         state.overlay_manual_show.store(false, Ordering::Relaxed);
         state.overlay_peek_until_ms.store(0, Ordering::Relaxed);
         if let Some(overlay) = app.get_webview_window("overlay") {
@@ -272,6 +272,9 @@ async fn reset_overlay_position(
 
 #[tauri::command]
 async fn trigger_strat_now(state: State<'_, Arc<SharedCoachState>>) -> Result<bool, String> {
+    if !state.config.read().await.coach_enabled {
+        return Ok(false);
+    }
     if let Some(ref tx) = *state.strat_tx.read().await {
         let _ = tx.send(coach::StratSignal {
             trigger: "ManualTrigger".to_string(),
@@ -303,6 +306,10 @@ async fn refresh_quests(
     };
     if let Some(list) = synced {
         let _ = app.emit("lol:strats_sync", list);
+    }
+
+    if !state.config.read().await.coach_enabled {
+        return Ok(false);
     }
 
     if snap_opt.as_ref().map(|s| s.in_game).unwrap_or(false) {

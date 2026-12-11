@@ -33,6 +33,7 @@ const DEFAULT_CONFIG: AppConfig = {
   champSelectModel: "gemini-4-hydrogen-low",
   insightModel: "gemini-4-neon-xhigh",
   periodicStratSecs: 45,
+  coachEnabled: true,
   ttsEnabled: true,
   overlayEnabled: true,
   ttsRate: 2,
@@ -196,6 +197,12 @@ export function App() {
     setConfig(saved);
   };
 
+  const handleToggleCoach = async () => {
+    const nextCfg = { ...config, coachEnabled: !config.coachEnabled };
+    const saved = await invoke<AppConfig>("update_config", { config: nextCfg });
+    setConfig(saved);
+  };
+
   const handleSelectHistoryMatch = async (id: string) => {
     const detail = await invoke<MatchSummary>("get_match_history_detail", {
       id,
@@ -245,6 +252,7 @@ export function App() {
         gameMode={snapshot?.gameMode}
         overlayVisible={status.overlayVisible}
         overlayLocked={status.overlayLocked}
+        coachEnabled={config.coachEnabled ?? true}
         ttsEnabled={config.ttsEnabled}
         ttsProvider={config.ttsProvider}
         ttsLanguage={config.ttsLanguage}
@@ -254,6 +262,7 @@ export function App() {
         onStart={handleStart}
         onStop={handleStop}
         onTriggerStrat={handleTriggerStrat}
+        onToggleCoach={handleToggleCoach}
         onToggleOverlayVisible={handleToggleOverlayVisible}
         onToggleOverlayLocked={handleToggleOverlayLocked}
         onToggleTts={handleToggleTts}
@@ -322,6 +331,12 @@ export function App() {
             </span>
           </div>
         )}
+
+      {!config.coachEnabled && (
+        <div className="px-4 py-1.5 bg-[#071C28]/90 border-b border-[#0AC8B9]/50 text-xs text-[#CDFAFA]">
+          {t.trackerOnlyBanner}
+        </div>
+      )}
 
       {status.lastError && (
         <div className="px-4 py-1.5 bg-[#3B1016]/90 border-b border-[#D13639]/70 text-xs text-[#FFD0D2] font-mono">

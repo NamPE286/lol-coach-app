@@ -388,6 +388,124 @@ impl MatchConversation {
     }
 }
 
+pub fn format_live_objectives_context(snap: &MatchSnapshot) -> String {
+    if snap.game_mode.eq_ignore_ascii_case("ARAM") {
+        return String::new();
+    }
+    let parse_secs = |mmss: &str| -> u64 {
+        let mut p = mmss.split(':');
+        let m = p.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let s = p.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        m * 60 + s
+    };
+
+    let mut dragon_kills = 0u32;
+    let mut last_dragon_secs: Option<u64> = None;
+    let mut last_baron_secs: Option<u64> = None;
+    let mut grubs_taken = false;
+    let mut herald_taken = false;
+    let mut atakhan_taken = false;
+    let mut recent_list = Vec::new();
+
+    for o in &snap.recent_objectives {
+        let os = parse_secs(&o.game_time);
+        match o.event_name.as_str() {
+            "DragonKill" => {
+                dragon_kills += 1;
+                last_dragon_secs = Some(last_dragon_secs.map_or(os, |p| p.max(os)));
+            }
+            "BaronKill" => {
+                last_baron_secs = Some(last_baron_secs.map_or(os, |p| p.max(os)));
+            }
+            "HordeKill" => grubs_taken = true,
+            "HeraldKill" => herald_taken = true,
+            "AtakhanKill" => atakhan_taken = true,
+            _ => {}
+        }
+        recent_list.push(format!("{} {} ({})", o.game_time, o.event_name, o.detail));
+    }
+
+    let g = snap.game_time_secs;
+    let mut windows = Vec::new();
+
+    if dragon_kills == 0 {
+        if g < 300 {
+            windows.push(format!("Dragon #1 (~05:00, {}s)", 300u64.saturating_sub(g)));
+        } else {
+            windows.push("Dragon #1 UP NOW".to_string());
+        }
+    } else if let Some(kd) = last_dragon_secs {
+        let respawn = if dragon_kills >= 4 { 360 } else { 300 };
+        let next_t = kd + respawn;
+        let label = if dragon_kills >= 4 { "Elder Dragon" } else { "Next Dragon" };
+        if g < next_t {
+            windows.push(format!(
+                "{label} (~{:02}:{:02}, in {}s)",
+                next_t / 60,
+                next_t % 60,
+                next_t - g
+            ));
+        } else {
+            windows.push(format!("{label} UP NOW"));
+        }
+    }
+
+    if !grubs_taken && g <= 880 {
+        if g < 480 {
+            windows.push(format!("Voidgrubs/Sâu (~08:00, {}s)", 480u64.saturating_sub(g)));
+        } else {
+            windows.push("Voidgrubs UP NOW".to_string());
+        }
+    }
+    if g < 840 && g >= 600 {
+        windows.push(format!("Plates Fall (14:00, {}s)", 840 - g));
+    }
+    if !herald_taken && g <= 1180 {
+        if g < 900 {
+            windows.push(format!("Rift Herald/Sứ Giả (~15:00, {}s)", 900u64.saturating_sub(g)));
+        } else {
+            windows.push("Rift Herald UP NOW".to_string());
+        }
+    }
+    if !atakhan_taken && g >= 900 && g <= 1480 {
+        if g < 1200 {
+            windows.push(format!("Atakhan (~20:00, {}s)", 1200u64.saturating_sub(g)));
+        } else {
+            windows.push("Atakhan UP NOW".to_string());
+        }
+    }
+    if let Some(kb) = last_baron_secs {
+        let next_b = kb + 360;
+        if g < next_b {
+            windows.push(format!(
+                "Baron Respawn (~{:02}:{:02}, in {}s)",
+                next_b / 60,
+                next_b % 60,
+                next_b - g
+            ));
+        } else {
+            windows.push("Baron UP NOW".to_string());
+        }
+    } else if g >= 1200 {
+        if g < 1500 {
+            windows.push(format!("Baron (~25:00, {}s)", 1500u64.saturating_sub(g)));
+        } else {
+            windows.push("Baron UP NOW".to_string());
+        }
+    }
+
+    let taken_summary = if recent_list.is_empty() {
+        "None yet".to_string()
+    } else {
+        recent_list.into_iter().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(", ")
+    };
+
+    format!(
+        "OBJECTIVES_CONTEXT: DragonsTaken={dragon_kills} | Upcoming/Active=[{}] | Recent=[{taken_summary}]",
+        windows.join("; ")
+    )
+}
+
 pub fn build_strat_prompt(
     is_first_turn: bool,
     trigger: &str,
@@ -453,7 +571,7 @@ RULES:\n\
    - NO enemy ultimate or summoner spell cooldown tracking or estimates.\n\
    - NO level or item power-spike alerts.\n\
    - NO direct micro or combat orders (NEVER say \"Dive now\", \"All-in\", \"Fight top\", \"Kill X\", \"Back off now\", or \"Recall right now\").\n\
-3. HIGH-LEVEL HINTS & MULTIPLE OPTIONS: Focus strictly on macro strategy — wave/tempo concepts, reset timing considerations, side-lane pressure vs grouping, objective setup philosophy, and situational itemization trade-offs. Give gentle hints or 2-3 strategic choices so the player decides.\n\
+3. HIGH-LEVEL HINTS & PROACTIVE OBJECTIVE MACRO: Focus on wave/tempo, reset timing, side-lane pressure vs grouping, and **proactively planning 30-60s BEFORE major objectives** (Dragon / Rồng, Voidgrubs / Sâu Hư Không, Rift Herald / Sứ Giả Khe Nứt, Atakhan, Baron, and Turret Plates @14:00). Check `OBJECTIVES_CONTEXT` every turn: guide wave priority on mid/adjacent lanes, resetting 45s early to spend gold, vision setup, or cross-map trade options when behind. Give gentle hints or 2-3 strategic choices — NEVER give direct micro combat orders.\n\
 4. Reply STRICTLY as ONE raw JSON object (no markdown fences): \
 {{\"priority\":\"info|opportunity|warn|danger\",\"importance\":3,\"tts\":\"...\",\"chat\":\"...\",\"build_hint\":\"...\",\"build_path\":[{{\"name\":\"...\",\"tag\":\"...\"}}],\"player_said\":\"\",\"is_macro\":false,\"goal_updates\":[{{\"id\":\"G1\",\"status\":\"completed|failed\",\"reason\":\"...\"}}]}}\n\
 {shop_hint_rule}\n\
@@ -543,6 +661,10 @@ RULES:\n\
         "TRIGGER:{trigger} | TIME:{} | MODE:{}\nME: {me_line}\nALLIES: {allies_line}\nENEMIES: {enemies_line}",
         snap.game_time, snap.game_mode
     ));
+    let obj_ctx = format_live_objectives_context(snap);
+    if !obj_ctx.is_empty() {
+        parts.push(obj_ctx);
+    }
 
     if !events.is_empty() {
         let ev_str = events
@@ -1865,5 +1987,46 @@ mod tests {
         assert!(first_vi.contains("SITUATIONAL_BUILD_CHECK"));
         assert!(first_vi.contains("GROUNDED_GAME_DB"));
         assert!(first_vi.contains("Đòn Quyết Định"));
+    }
+
+    #[test]
+    fn test_strat_prompt_includes_objectives_context() {
+        let snap = MatchSnapshot {
+            in_game: true,
+            game_time_secs: 600,
+            game_time: "10:00".into(),
+            game_mode: "CLASSIC".into(),
+            me: None,
+            current_hp: 1000,
+            max_hp: 1000,
+            hp_pct: 100,
+            current_gold: 1100,
+            allies: vec![],
+            enemies: vec![],
+            recent_objectives: vec![crate::models::ObjectiveSummary {
+                event_id: 5,
+                game_time: "05:40".into(),
+                event_name: "DragonKill".into(),
+                detail: "InfernalNamPE15".into(),
+            }],
+        };
+        let prompt = build_strat_prompt(
+            true,
+            "Periodic45s",
+            &snap,
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            "vi",
+            "vi",
+            "vi",
+            None,
+        );
+        assert!(prompt.contains("OBJECTIVES_CONTEXT: DragonsTaken=1"));
+        assert!(prompt.contains("Next Dragon (~10:40, in 40s)"));
+        assert!(prompt.contains("Rift Herald"));
+        assert!(prompt.contains("PROACTIVE OBJECTIVE MACRO"));
     }
 }

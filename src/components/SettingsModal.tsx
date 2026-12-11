@@ -452,6 +452,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-6 pt-1">
+            <label className="flex items-center gap-2 text-[#CDFAFA] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.coachEnabled ?? true}
+                onChange={(e) =>
+                  setForm({ ...form, coachEnabled: e.target.checked })
+                }
+                className="accent-[#0AC8B9]"
+              />
+              {t.enableCoachInGame}
+            </label>
+
             <label className="flex items-center gap-2 text-[#F0E6D2] cursor-pointer">
               <input
                 type="checkbox"

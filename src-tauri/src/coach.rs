@@ -615,33 +615,35 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         }
 
                         let vi_tts = state_api.tts.is_vietnamese();
-                        if already_prepped {
-                            let prep_tts = state_api
-                                .prepped_fountain_tts
-                                .write()
-                                .await
-                                .take()
-                                .filter(|s| !s.trim().is_empty())
-                                .unwrap_or_else(|| {
-                                    if vi_tts {
-                                        "Vào trận rồi, kiểm tra gợi ý trang bị khởi đầu".to_string()
-                                    } else {
-                                        "Match started, check starter build options".to_string()
-                                    }
+                        if cfg.coach_enabled {
+                            if already_prepped {
+                                let prep_tts = state_api
+                                    .prepped_fountain_tts
+                                    .write()
+                                    .await
+                                    .take()
+                                    .filter(|s| !s.trim().is_empty())
+                                    .unwrap_or_else(|| {
+                                        if vi_tts {
+                                            "Vào trận rồi, kiểm tra gợi ý trang bị khởi đầu".to_string()
+                                        } else {
+                                            "Match started, check starter build options".to_string()
+                                        }
+                                    });
+                                state_api.tts.speak_async_with_ttl(prep_tts, true, 12_000);
+                                trigger_overlay_peek(&app_api, &state_api, &input_monitor_api, 9_000)
+                                    .await;
+                            } else if !loading_in_flight {
+                                state_api.tts.speak_async(
+                                    if vi_tts { "Vào trận rồi" } else { "Match started" },
+                                    true,
+                                );
+                                let _ = strat_tx_api.send(StratSignal {
+                                    trigger: "MatchStart".to_string(),
+                                    events: vec![],
+                                    voice_audio_path: None,
                                 });
-                            state_api.tts.speak_async_with_ttl(prep_tts, true, 12_000);
-                            trigger_overlay_peek(&app_api, &state_api, &input_monitor_api, 9_000)
-                                .await;
-                        } else if !loading_in_flight {
-                            state_api.tts.speak_async(
-                                if vi_tts { "Vào trận rồi" } else { "Match started" },
-                                true,
-                            );
-                            let _ = strat_tx_api.send(StratSignal {
-                                trigger: "MatchStart".to_string(),
-                                events: vec![],
-                                voice_audio_path: None,
-                            });
+                            }
                         }
                     }
 
@@ -657,7 +659,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                         .map(|w| w.found && w.is_minimized)
                         .unwrap_or(false);
                     let should_show = compute_overlay_should_show(
-                        cfg.overlay_enabled,
+                        cfg.overlay_enabled && cfg.coach_enabled,
                         locked,
                         manual_show,
                         true,
@@ -740,7 +742,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                             }
                         }
 
-                        if new_events.iter().any(|e| e.urgent_llm) {
+                        if cfg.coach_enabled && new_events.iter().any(|e| e.urgent_llm) {
                             let _ = strat_tx_api.send(StratSignal {
                                 trigger: new_events
                                     .iter()
@@ -848,7 +850,8 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                             emit_status(&app_api, &st);
                                         }
 
-                                        let should_query = fp != last_draft_fp
+                                        let should_query = cfg.coach_enabled
+                                            && fp != last_draft_fp
                                             && !draft_busy.load(Ordering::Relaxed)
                                             && (my_turn != "none"
                                                 || last_draft_llm_at.elapsed()
@@ -976,20 +979,22 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                                             let _ = app_api
                                                 .emit("lol:strats_sync", Vec::<StratCall>::new());
 
-                                            let vi_tts = state_api.tts.is_vietnamese();
-                                            state_api.tts.speak_async(
-                                                if vi_tts {
-                                                    "Đang tải trận, đang chuẩn bị gợi ý macro và trang bị"
-                                                } else {
-                                                    "Loading match, prepping macro plan and build options"
-                                                },
-                                                true,
-                                            );
-                                            let _ = strat_tx_api.send(StratSignal {
-                                                trigger: "LoadingScreenPrep".to_string(),
-                                                events: vec![],
-                                                voice_audio_path: None,
-                                            });
+                                            if cfg.coach_enabled {
+                                                let vi_tts = state_api.tts.is_vietnamese();
+                                                state_api.tts.speak_async(
+                                                    if vi_tts {
+                                                        "Đang tải trận, đang chuẩn bị gợi ý macro và trang bị"
+                                                    } else {
+                                                        "Loading match, prepping macro plan and build options"
+                                                    },
+                                                    true,
+                                                );
+                                                let _ = strat_tx_api.send(StratSignal {
+                                                    trigger: "LoadingScreenPrep".to_string(),
+                                                    events: vec![],
+                                                    voice_audio_path: None,
+                                                });
+                                            }
                                         }
                                     }
                                 }
@@ -1040,7 +1045,7 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                     .store(0, Ordering::Relaxed);
             }
             let cfg_tab_ov = state_tab_ov.config.read().await.clone();
-            let overlay_enabled = cfg_tab_ov.overlay_enabled;
+            let overlay_enabled = cfg_tab_ov.overlay_enabled && cfg_tab_ov.coach_enabled;
             let locked = state_tab_ov.overlay_locked.load(Ordering::Relaxed);
             let manual_show = state_tab_ov.overlay_manual_show.load(Ordering::Relaxed);
             let custom_pos = state_tab_ov.overlay_custom_position.load(Ordering::Relaxed);
@@ -1101,6 +1106,9 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 break;
             }
             if pressed {
+                if !state_voice.config.read().await.coach_enabled {
+                    continue;
+                }
                 if active_rec.is_some() {
                     continue;
                 }
@@ -1276,10 +1284,12 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
         let mut goal_seq: u32 = 0;
 
         // Pre-warm one headless MatchConversation session while waiting so 00:00 MatchStart fires with zero spawn delay
-        let init_model = state_strat.config.read().await.strat_model.clone();
-        if let Ok(c) = MatchConversation::spawn(&init_model, None).await {
-            saved_cid = c.conversation_id();
-            match_conv = Some(c);
+        let init_cfg = state_strat.config.read().await.clone();
+        if init_cfg.coach_enabled {
+            if let Ok(c) = MatchConversation::spawn(&init_cfg.strat_model, None).await {
+                saved_cid = c.conversation_id();
+                match_conv = Some(c);
+            }
         }
 
         loop {
@@ -1402,20 +1412,22 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
                 }
                 *state_strat.summary.write().await = Some(initial_summary.clone());
                 let _ = app_strat.emit("lol:summary", initial_summary);
-                state_strat.tts.speak_async(
-                    if vi_tts {
-                        "Hết trận, đã có tổng kết trận đấu"
-                    } else {
-                        "Match ended, overview is ready"
-                    },
-                    true,
-                );
+                let next_cfg = state_strat.config.read().await.clone();
+                if next_cfg.coach_enabled {
+                    state_strat.tts.speak_async(
+                        if vi_tts {
+                            "Hết trận, đã có tổng kết trận đấu"
+                        } else {
+                            "Match ended, overview is ready"
+                        },
+                        true,
+                    );
 
-                // Pre-warm a clean session for the next match
-                let next_model = state_strat.config.read().await.strat_model.clone();
-                if let Ok(c) = MatchConversation::spawn(&next_model, None).await {
-                    saved_cid = c.conversation_id();
-                    match_conv = Some(c);
+                    // Pre-warm a clean session for the next match
+                    if let Ok(c) = MatchConversation::spawn(&next_cfg.strat_model, None).await {
+                        saved_cid = c.conversation_id();
+                        match_conv = Some(c);
+                    }
                 }
                 continue;
             }
@@ -1432,6 +1444,12 @@ pub async fn start_coaching(app: AppHandle, state: Arc<SharedCoachState>) -> Res
             }
 
             let cfg = state_strat.config.read().await.clone();
+            if !cfg.coach_enabled {
+                if let Some(old) = match_conv.take() {
+                    old.close().await;
+                }
+                continue;
+            }
 
             // Ensure persistent match conversation exists (1 conversation per match)
             if match_conv.is_none()
